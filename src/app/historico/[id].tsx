@@ -7,7 +7,7 @@ import { descreverParada } from '@/componentes/parada';
 import { Botao, BotaoIcone, Cartao, cor, Janela, Nota, s, Tela, Vazio } from '@/componentes/ui';
 import { apagarAjuste, carregarPlacar } from '@/lib/banco';
 import { dataFalada } from '@/lib/datas';
-import { NOME_PERIODO, type Ajuste } from '@/lib/escala';
+import { nomePeriodo, type Ajuste } from '@/lib/escala';
 import { mostrar } from '@/lib/numeros';
 import { useDados } from '@/lib/usar-dados';
 
@@ -39,7 +39,8 @@ export default function Historico() {
       {placar && porPontos ? (
         <Cartao>
           <Text style={{ fontSize: 26, fontWeight: '800', color: cor.verde }}>{mostrar(placar.pontos)} pontos</Text>
-          <Nota>{NOME_PERIODO[regras.periodo]}, em {placar.viagens === 1 ? '1 viagem' : `${placar.viagens} viagens`}{placar.ajuste ? `, já com ajuste de ${comSinal(placar.ajuste)}` : ''}</Nota>
+          <Nota>{nomePeriodo(regras.periodo, true)}, {regras.periodo === 'dia' ? 'com' : 'em'} {placar.viagens === 1 ? '1 viagem' : `${placar.viagens} viagens`}{regras.periodo === 'dia' ? ' no mês' : ''}{placar.ajuste ? `, já com ajuste de ${comSinal(placar.ajuste)}` : ''}</Nota>
+          {placar.virada ? <Nota>Fechou ontem com {mostrar(placar.virada.antes)} e virou {mostrar(placar.virada.depois)}, porque o menor voltou a zero.</Nota> : null}
           <Botao tipo="claro" icone="pencil" texto="Mudar pontos" onPress={() => setMudando(true)} />
         </Cartao>
       ) : null}

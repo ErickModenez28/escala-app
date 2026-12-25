@@ -6,10 +6,9 @@ import { StyleSheet, Text, View } from 'react-native';
 import { RecalcularOuNao } from '@/componentes/recalcular';
 import { Botao, BotaoIcone, Campo, CampoNumero, Cartao, Chip, Chips, cor, Janela, Marcar, Nota, Opcoes, s, Tela, Titulo } from '@/componentes/ui';
 import { gravarRegras, lerRegras, listarLancamentos } from '@/lib/banco';
-import { lerHora } from '@/lib/datas';
 import { mostrar, novoId } from '@/lib/numeros';
 import {
-  calcular, daUnidade, ehFixo, MODELOS, validar,
+  calcular, daUnidade, ehFixo, faixasEmBranco, MODELOS, semFaixasVazias, validar,
   type Criterio, type Fator, type FatorLista, type FatorNumero, type Periodo, type Regras as TipoRegras, type Valores,
 } from '@/lib/regras';
 import { useDados } from '@/lib/usar-dados';
@@ -28,16 +27,27 @@ function Editor({ db, inicial, temViagem }: { db: SQLiteDatabase; inicial: TipoR
   const [r, setR] = useState(inicial);
   const [perguntar, setPerguntar] = useState(false);
   const [novoItem, setNovoItem] = useState(false);
-  const [versao, setVersao] = useState(0);
   const mudar = (p: Partial<TipoRegras>) => setR({ ...r, ...p });
   const mudarFator = (id: string, f: Fator) => mudar({ fatores: r.fatores.map((x) => (x.id === id ? f : x)) });
   const mudou = JSON.stringify(r) !== JSON.stringify(inicial);
-  const erro = validar(r);
+  const limpas = semFaixasVazias(r);
+  const erro = validar(limpas);
+  const porFaixa = (x: TipoRegras) => x.fatores.some((f) => f.id === 'km' && f.tipo === 'numero' && f.modo === 'faixas');
+  const ehModelo = (m: TipoRegras) => r.criterio === m.criterio && (m.criterio !== 'pontos' || porFaixa(r) === porFaixa(m));
 
   function aplicarModelo(n: number) {
     const m = MODELOS[n].criar();
     const contar = m.criterio === 'pontos';
-    mudar({ criterio: m.criterio, fatores: r.fatores.map((f) => ({ ...f, ativo: contar ? ehFixo(f) || f.ativo : false })) });
+    const faixas = porFaixa(m);
+    mudar({
+      criterio: m.criterio, ...(faixas && { periodo: m.periodo }),
+      fatores: r.fatores.map((f) => {
+        const ativo = contar ? ehFixo(f) || f.ativo : false;
+        if (!contar || f.tipo === 'lista' || !ehFixo(f)) return { ...f, ativo };
+        // Faixa já preenchida nunca se perde ao trocar de modelo.
+        return { ...f, ativo, modo: faixas ? 'faixas' : 'proporcional', faixas: f.faixas.length ? f.faixas : faixasEmBranco() };
+      }),
+    });
   }
   function criarItem(tipo: Fator['tipo']) {
     const comum = { id: novoId(), nome: '', ativo: true };
@@ -48,7 +58,7 @@ function Editor({ db, inicial, temViagem }: { db: SQLiteDatabase; inicial: TipoR
     setNovoItem(false);
   }
   async function salvar() {
-    await gravarRegras(db, { ...r, fatores: r.fatores.map((f) => ({ ...f, nome: f.nome.trim() })) });
+    await gravarRegras(db, { ...limpas, fatores: limpas.fatores.map((f) => ({ ...f, nome: f.nome.trim() })) });
     if (temViagem) setPerguntar(true);
     else router.back();
   }
@@ -64,7 +74,7 @@ function Editor({ db, inicial, temViagem }: { db: SQLiteDatabase; inicial: TipoR
       <Cartao>
         {MODELOS.map((m, n) => (
           <View key={m.nome} style={{ gap: 4 }}>
-            <Chips><Chip texto={m.nome} onPress={() => aplicarModelo(n)} ativo={r.criterio === m.criar().criterio} /></Chips>
+            <Chips><Chip texto={m.nome} onPress={() => aplicarModelo(n)} ativo={ehModelo(m.criar())} /></Chips>
             <Nota>{m.explica}</Nota>
           </View>
         ))}
@@ -99,20 +109,14 @@ function Editor({ db, inicial, temViagem }: { db: SQLiteDatabase; inicial: TipoR
 
       <Testar r={r} />
 
-      <Titulo>De quanto em quanto tempo zera</Titulo>
+      <Titulo>Quando os pontos zeram</Titulo>
       <Opcoes<Periodo> valor={r.periodo} onChange={(periodo) => mudar({ periodo })} opcoes={[
-        { valor: 'semana', texto: 'Toda segunda' }, { valor: 'mes', texto: 'Todo dia 1º' },
+        { valor: 'dia', texto: 'Todo dia, o menor vira zero' }, { valor: 'semana', texto: 'Toda segunda' }, { valor: 'mes', texto: 'Todo dia 1º' },
         { valor: '30dias', texto: 'Últimos 30 dias' }, { valor: 'tudo', texto: 'Nunca zera' }]} />
+      {r.periodo === 'dia' ? <Nota>Se hoje o maior fechar com 90 e o menor com 30, amanhã eles começam com 60 e 0. Quem está de férias ou parado não segura a conta dos outros.</Nota> : null}
 
       <Titulo>Casas depois da vírgula</Titulo>
       <Opcoes<0 | 1 | 2> valor={r.casas} onChange={(casas) => mudar({ casas })} opcoes={[{ valor: 0, texto: 'Nenhuma' }, { valor: 1, texto: 'Uma' }, { valor: 2, texto: 'Duas' }]} />
-
-      <Titulo>Horários da escala</Titulo>
-      <Cartao>
-        <Campo key={`h${versao}`} rotulo="Primeira carga" defaultValue={r.primeiraHora} keyboardType="number-pad" selectTextOnFocus
-          onChangeText={(t) => mudar({ primeiraHora: lerHora(t) ?? '' })} onBlur={() => r.primeiraHora && setVersao(versao + 1)} />
-        <CampoNumero rotulo="Intervalo entre caminhões" sufixo="minutos" valor={r.intervaloMin} onChange={(intervaloMin) => mudar({ intervaloMin })} />
-      </Cartao>
 
       <Janela aberta={novoItem} titulo="Que tipo de item?" onFechar={() => setNovoItem(false)}>
         <Nota>Número: você digita na viagem, como horas de espera ou pedágios.</Nota>
@@ -135,9 +139,10 @@ function EditarNumero({ f, onChange }: { f: FatorNumero; onChange: (f: FatorNume
   }
   function trocarModo(modo: FatorNumero['modo']) {
     const faixas = modo === 'faixas' && f.faixas.length === 0
-      ? [{ id: novoId(), ate: NaN, valor: NaN }, { id: novoId(), ate: null, valor: NaN }] : f.faixas;
+      ? faixasEmBranco() : f.faixas;
     onChange({ ...f, modo, faixas });
   }
+  const acimaDe = (n: number) => f.faixas.slice(0, n).reduce((m, x) => (x.ate! > m ? x.ate! : m), 0);
   const mudarFaixa = (id: string, p: Partial<FatorNumero['faixas'][number]>) => onChange({ ...f, faixas: f.faixas.map((x) => (x.id === id ? { ...x, ...p } : x)) });
   return (
     <>
@@ -148,10 +153,11 @@ function EditarNumero({ f, onChange }: { f: FatorNumero; onChange: (f: FatorNume
         <CampoNumero key={f.unidade} rotulo={`Cada ${un} vale`} valor={f.peso} onChange={(peso) => onChange({ ...f, peso })} />
       ) : (
         <>
-          {f.faixas.map((x) => (
+          <Nota>Preencha do menor para o maior. Linha em branco não conta.</Nota>
+          {f.faixas.map((x, n) => (
             <View key={x.id + f.unidade} style={e.faixa}>
               <View style={{ flex: 1 }}>
-                {x.ate === null ? <Text style={e.acima}>Acima disso</Text> : <CampoNumero rotulo="Até" sufixo={un} valor={x.ate} onChange={(ate) => mudarFaixa(x.id, { ate })} />}
+                {x.ate === null ? <Text style={e.acima}>{acimaDe(n) ? `Acima de ${mostrar(acimaDe(n), 3)} ${un}` : 'Acima disso'}</Text> : <CampoNumero rotulo={acimaDe(n) ? `De ${mostrar(acimaDe(n), 3)} até` : 'Até'} sufixo={un} valor={x.ate} onChange={(ate) => mudarFaixa(x.id, { ate })} />}
               </View>
               <View style={{ flex: 1 }}><CampoNumero rotulo="Vale" valor={x.valor} onChange={(valor) => mudarFaixa(x.id, { valor })} /></View>
               <BotaoIcone icone="close" rotulo="Tirar faixa" corIcone={cor.perigo} inativo={x.ate === null || f.faixas.length <= 2} onPress={() => onChange({ ...f, faixas: f.faixas.filter((y) => y.id !== x.id) })} />

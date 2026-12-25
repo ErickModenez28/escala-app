@@ -55,7 +55,7 @@ export async function sincronizarMotorista(q: Consulta, eu: { empresa: string; m
   // Os dele e os que ele já dirigiu, para o histórico ter nome. O "dono" de agora só aparece se for ele.
   const caminhoes = await q<Record<string, unknown>>(
     `SELECT id, atualizado_em, 0 AS excluido, nome, CASE WHEN motorista_id = $2 THEN motorista_id END AS motorista_id, proprio, ativo,
-            NULL AS parado_de, NULL AS parado_ate, '' AS parado_motivo
+            NULL AS parado_de, NULL AS parado_ate, '' AS parado_motivo, NULL AS presenca
        FROM caminhoes WHERE empresa_id = $1 AND excluido = 0 AND (motorista_id = $2 OR id = ANY($3))`,
     [eu.empresa, eu.motorista, [...new Set(lancamentos.map((l) => l.caminhao_id))]]);
   const motoristas = await q<Record<string, unknown>>('SELECT id, atualizado_em, 0 AS excluido, nome, telefone, ativo FROM motoristas WHERE empresa_id = $1 AND id = $2', [eu.empresa, eu.motorista]);

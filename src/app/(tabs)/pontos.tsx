@@ -6,7 +6,7 @@ import { Botao, cor, Nota, s, Tela, Vazio } from '@/componentes/ui';
 import { compartilharTexto } from '@/lib/backup';
 import { carregarPlacar } from '@/lib/banco';
 import { dataFalada, hoje } from '@/lib/datas';
-import { NOME_PERIODO } from '@/lib/escala';
+import { nomePeriodo } from '@/lib/escala';
 import { mostrar } from '@/lib/numeros';
 import { useDados } from '@/lib/usar-dados';
 
@@ -19,6 +19,8 @@ export default function Pontos() {
   if (ordem.length === 0) return <Tela><Vazio icone="scale-balance" texto="O placar aparece aqui quando houver caminhões e viagens lançadas." /></Tela>;
 
   const porPontos = regras.fatores.some((f) => f.ativo);
+  const porDia = porPontos && regras.periodo === 'dia';
+  const viagens = (n: number) => `${n === 1 ? '1 viagem' : `${n} viagens`}${porDia ? ' no mês' : ''}`;
   const nota = (p: (typeof ordem)[number]) => (porPontos ? p.pontos : p.viagens);
   const lista = [...ordem].sort((a, b) => nota(b) - nota(a));
   const maior = Math.max(...lista.map(nota), 1);
@@ -30,14 +32,15 @@ export default function Pontos() {
     return `${mostrar(Math.abs(d), porPontos ? 0 : 1)} ${d > 0 ? 'acima' : 'abaixo'} da média`;
   };
   async function compartilhar() {
-    const linhas = lista.map((p) => `${p.caminhao.nome}: ${unidade(nota(p))}${porPontos ? ` em ${p.viagens === 1 ? '1 viagem' : `${p.viagens} viagens`}` : ''}`);
-    await compartilharTexto([`*Placar: ${NOME_PERIODO[regras.periodo]}*`, `Até ${dataFalada(hoje())}`, '', ...linhas, '', `Média: ${mostrar(media, porPontos ? 0 : 1)}`].join('\n'));
+    const linhas = lista.map((p) => `${p.caminhao.nome}: ${unidade(nota(p))}${porPontos ? ` em ${viagens(p.viagens)}` : ''}`);
+    await compartilharTexto([`*Placar: ${nomePeriodo(regras.periodo, porPontos)}*`, `Até ${dataFalada(hoje())}`, '', ...linhas, '', `Média: ${mostrar(media, porPontos ? 0 : 1)}`].join('\n'));
     if (Platform.OS === 'web') setCopiado(true);
   }
   return (
     <Tela rodape={<Botao icone="share-variant" texto={copiado ? 'Texto copiado' : 'Enviar placar'} onPress={() => compartilhar()} />}>
-      <Text style={e.periodo}>Placar {NOME_PERIODO[regras.periodo]}</Text>
+      <Text style={e.periodo}>Placar {nomePeriodo(regras.periodo, porPontos)}</Text>
       <Nota>Média da frota: {mostrar(media, porPontos ? 0 : 1)}. O risco escuro na barra marca essa média. Toque num caminhão para ver as viagens{porPontos ? ' ou mudar os pontos' : ''}.</Nota>
+      {porDia ? <Nota>Todo dia o menor volta a zero e os outros descontam o mesmo tanto.</Nota> : null}
       {lista.map((p) => (
         <Pressable key={p.caminhao.id} accessibilityRole="button" accessibilityLabel={`Histórico de ${p.caminhao.nome}`}
           onPress={() => router.push({ pathname: '/historico/[id]', params: { id: p.caminhao.id } })}
@@ -50,7 +53,8 @@ export default function Pontos() {
             <View style={[e.barra, { width: `${Math.max(0, nota(p) / maior) * 100}%` }]} />
             <View style={[e.media, { left: `${Math.max(0, media / maior) * 100}%` }]} />
           </View>
-          <Nota>{porPontos ? `${p.viagens === 1 ? '1 viagem' : `${p.viagens} viagens`}, ` : ''}{contraMedia(nota(p))}{p.ajuste ? `, ajuste de ${p.ajuste > 0 ? '+' : ''}${mostrar(p.ajuste)}` : ''}</Nota>
+          <Nota>{porPontos ? `${viagens(p.viagens)}, ` : ''}{contraMedia(nota(p))}{p.ajuste ? `, ajuste de ${p.ajuste > 0 ? '+' : ''}${mostrar(p.ajuste)}` : ''}</Nota>
+          {porDia && p.virada && p.virada.antes !== p.virada.depois ? <Nota>Fechou ontem com {mostrar(p.virada.antes)}, virou {mostrar(p.virada.depois)}</Nota> : null}
         </Pressable>
       ))}
     </Tela>

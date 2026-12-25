@@ -30,7 +30,8 @@ export type FatorLista = {
 };
 
 export type Fator = FatorNumero | FatorLista;
-export type Periodo = 'semana' | 'mes' | '30dias' | 'tudo';
+/** dia = nunca zera tudo: todo dia o menor vai a zero e os outros descontam o mesmo tanto. */
+export type Periodo = 'dia' | 'semana' | 'mes' | '30dias' | 'tudo';
 export type Criterio = 'pontos' | 'tempo' | 'viagens';
 
 export type Regras = {
@@ -39,6 +40,7 @@ export type Regras = {
   casas: 0 | 1 | 2;
   periodo: Periodo;
   criterio: Criterio;
+  /** primeiraHora e intervaloMin: só o app até a 1.2 usa. Hoje o dono digita o horário de cada turma. */
   primeiraHora: string;
   intervaloMin: number;
   fatores: Fator[];
@@ -110,6 +112,13 @@ export function calcular(regras: Regras, valores: Valores): Calculo {
   return { pontos: Math.round((bruto + Number.EPSILON) * m) / m, detalhe, faltando };
 }
 
+/** Linha de faixa que ficou em branco não conta: dá para deixar sobrando no formulário. */
+export const semFaixasVazias = (r: Regras): Regras => ({
+  ...r, fatores: r.fatores.map((f) => (f.tipo === 'numero'
+    ? { ...f, faixas: f.faixas.filter((x) => x.ate === null || Number.isFinite(x.ate) || Number.isFinite(x.valor)) } : f)),
+});
+export const faixasEmBranco = (): Faixa[] => [1, 2, 3, 4, 5].map((n) => ({ id: `faixa${n}`, ate: n === 5 ? null : NaN, valor: NaN }));
+
 /** Devolve a primeira coisa errada, em português, ou null se estiver tudo certo. */
 export function validar(r: Regras): string | null {
   const ativos = r.fatores.filter((f) => f.ativo);
@@ -143,7 +152,7 @@ export function validar(r: Regras): string | null {
         return `"${nome}" precisa da última faixa "acima disso".`;
       let anterior = 0;
       for (const x of f.faixas) {
-        if (!minimoOk(x.valor)) return `Uma faixa de "${nome}" ${erroValor}.`;
+        if (!minimoOk(x.valor)) return `Em "${nome}", a faixa ${x.ate === null ? 'de cima' : Number.isFinite(x.ate) ? `até ${String(x.ate).replace('.', ',')}` : 'nova'} ${erroValor}.`;
         if (x.ate === null) continue;
         if (!Number.isFinite(x.ate) || x.ate <= anterior)
           return `As faixas de "${nome}" precisam ir do menor para o maior.`;
@@ -179,6 +188,11 @@ export const MODELOS: { nome: string; explica: string; criar: () => Regras }[] =
     nome: 'Pontos por viagem',
     explica: 'Distância × carga × peso. Quem tem menos pontos carrega primeiro.',
     criar: () => ({ ...base, criterio: 'pontos', fatores: fatoresPadrao(true) }),
+  },
+  {
+    nome: 'Pontos por faixa, com virada todo dia',
+    explica: 'Até tantos km vale tanto, e o peso igual. Todo dia o menor volta a zero e os outros descontam o mesmo tanto. Quem tem menos pontos carrega primeiro.',
+    criar: () => ({ ...base, periodo: 'dia', criterio: 'pontos', fatores: fatoresPadrao(true).map((f) => (f.tipo === 'numero' ? { ...f, modo: 'faixas', faixas: faixasEmBranco() } : f)) }),
   },
   {
     nome: 'Fila simples',

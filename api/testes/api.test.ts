@@ -184,7 +184,7 @@ test('os valores voltam idênticos, e repetido no mesmo envio fica o mais novo',
   assert.equal((await sinc(c.token, 0, envio)).status, 200);
   const r = (await sinc(c.token, 0)).corpo.mudancas;
   assert.deepEqual(r.lancamentos, [v]);
-  assert.deepEqual(r.caminhoes, [caminhao('c1', 'Novo', 9)]);
+  assert.deepEqual(r.caminhoes, [caminhao('c1', 'Novo', 9, { presenca: null })]);
   // Emoji cortado ao meio pelo limite de letras do celular.
   assert.equal((await sinc(c.token, 0, { caminhoes: [caminhao('c2', 'Volvo \ud83d', 1)] })).status, 200);
 });
@@ -305,6 +305,17 @@ test('código do motorista: um uso, não vira acesso de equipe, e código novo d
   assert.equal((await chamar('POST', '/conta/apagar', { senha: 'senha-de-teste' }, dono.token)).status, 200);
 });
 
+test('presença do caminhão: vai e volta, celular antigo sem ela continua entrando, lixo não', async () => {
+  const c = await novaConta();
+  const presenca = '{"desde":"2026-12-01","fora":[{"de":"2026-12-05","ate":null}]}';
+  const r = await sinc(c.token, 0, { caminhoes: [caminhao('c1', 'Volvo', 1, { presenca }), caminhao('c2', 'Scania', 1)] });
+  assert.equal(r.status, 200, r.texto);
+  const volta = (await sinc(c.token, 0)).corpo.mudancas.caminhoes;
+  assert.deepEqual(volta.map((x: any) => x.presenca), [presenca, null]);
+  for (const ruim of ['{"desde":"ontem","fora":[]}', '{"desde":null,"fora":[{"de":1}]}', '[]', 'x'])
+    assert.equal((await sinc(c.token, 0, { caminhoes: [caminhao('c3', 'X', 1, { presenca: ruim })] })).status, 400, ruim);
+});
+
 test('histórico grande chega completo em páginas', async () => {
   const c = await novaConta();
   await sinc(c.token, 0, { caminhoes: [caminhao('c1', 'A', 1)] });
@@ -345,7 +356,7 @@ test('página dos motoristas mostra placar e escala, sem executar nome malicioso
   const p = await chamar('GET', caminho);
   assert.equal(p.status, 200, p.texto);
   assert.ok(!p.texto.includes('<script>'));
-  for (const t of ['Silva &#38; Filhos', '05:45', 'Levar lona', '1.000', 'Parados: De férias']) assert.ok(p.texto.includes(t), t);
+  for (const t of ['Silva &#38; Filhos', '05:45', 'Levar lona', 'Ainda sem horário: &#60;script&#62;', '1.000', 'Parados: De férias']) assert.ok(p.texto.includes(t), t);
   for (const t of ['Fulano Secreto', '34999990000', 'segredo']) assert.ok(!p.texto.includes(t), t);
   await chamar('POST', '/link', { ligado: false }, c.token);
   assert.equal((await chamar('GET', caminho)).status, 404);

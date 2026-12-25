@@ -23,10 +23,14 @@ const json = (max: number, forma: (x: unknown) => boolean): Conferir => (v) => {
 };
 const objeto = (x: unknown) => typeof x === 'object' && x !== null && !Array.isArray(x);
 
+const periodo = (x: unknown) => objeto(x) && data((x as { de?: unknown }).de) && dataOuNada((x as { ate?: unknown }).ate);
+const presenca: Conferir = (v) => v === null || json(6000, (x) => objeto(x) && dataOuNada((x as { desde?: unknown }).desde)
+  && Array.isArray((x as { fora?: unknown }).fora) && (x as { fora: unknown[] }).fora.every(periodo))(v);
+
 export const TABELAS: Record<string, { id: Conferir; colunas: Record<string, Conferir> }> = {
   // A ordem importa: quem é citado por outra tabela vem antes.
   motoristas: { id: ehId, colunas: { nome, telefone: texto(40), ativo: sim } },
-  caminhoes: { id: ehId, colunas: { nome, motorista_id: idOuNada, proprio: sim, ativo: sim, parado_de: dataOuNada, parado_ate: dataOuNada, parado_motivo: texto(120) } },
+  caminhoes: { id: ehId, colunas: { nome, motorista_id: idOuNada, proprio: sim, ativo: sim, parado_de: dataOuNada, parado_ate: dataOuNada, parado_motivo: texto(120), presenca } },
   cargas: { id: ehId, colunas: { nome, valor: numero, ativo: sim } },
   lancamentos: {
     id: ehId,

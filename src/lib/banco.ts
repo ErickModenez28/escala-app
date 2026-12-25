@@ -3,12 +3,12 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { hoje } from './datas';
 import {
-  conciliar, inicioPeriodo, montarPlacar, ordenar,
-  type Ajuste, type Caminhao, type ItemEscala, type Lancamento, type Motorista,
+  conciliar, inicioPeriodo, montarPlacar, novaPresenca, ordenar, soOQueFoiMexido,
+  type Ajuste, type Caminhao, type ItemEscala, type Lancamento, type Motorista, type Presenca,
 } from './escala';
 import { calcular, comCargas, regrasPadrao, type Calculo, type Opcao, type Regras } from './regras';
 
-const VERSAO = 2;
+const VERSAO = 3;
 
 /**
  * Tabelas que vão para a nuvem. Todas têm também: id, atualizado_em (ms), excluido e sujo.
@@ -17,7 +17,7 @@ const VERSAO = 2;
  */
 export const TABELAS = {
   motoristas: ['nome', 'telefone', 'ativo'],
-  caminhoes: ['nome', 'motorista_id', 'proprio', 'ativo', 'parado_de', 'parado_ate', 'parado_motivo'],
+  caminhoes: ['nome', 'motorista_id', 'proprio', 'ativo', 'parado_de', 'parado_ate', 'parado_motivo', 'presenca'],
   cargas: ['nome', 'valor', 'ativo'],
   lancamentos: ['caminhao_id', 'motorista_id', 'data', 'destino', 'obs', 'valores', 'detalhe', 'pontos', 'manual', 'criado_em', 'conferir'],
   ajustes: ['caminhao_id', 'data', 'pontos', 'motivo', 'criado_em'],
@@ -53,6 +53,7 @@ export async function prepararBanco(db: SQLiteDatabase) {
       CREATE TABLE preferencias (chave TEXT PRIMARY KEY NOT NULL, valor TEXT NOT NULL);
     `);
     if (v < 2) await db.execAsync('ALTER TABLE lancamentos ADD COLUMN conferir INTEGER NOT NULL DEFAULT 0');
+    if (v < 3) await db.execAsync('ALTER TABLE caminhoes ADD COLUMN presenca TEXT');
     await db.execAsync(`PRAGMA user_version = ${VERSAO}`);
   });
 }
@@ -143,14 +144,17 @@ export async function salvarMotorista(db: SQLiteDatabase, m: Omit<Motorista, 'id
 }
 
 export async function listarCaminhoes(db: SQLiteDatabase): Promise<Caminhao[]> {
-  const l = await db.getAllAsync<{ id: string; nome: string; motorista_id: string | null; proprio: number; ativo: number; parado_de: string | null; parado_ate: string | null; parado_motivo: string }>(
+  const l = await db.getAllAsync<{ id: string; nome: string; motorista_id: string | null; proprio: number; ativo: number; parado_de: string | null; parado_ate: string | null; parado_motivo: string; presenca: string | null }>(
     'SELECT * FROM caminhoes WHERE excluido = 0 ORDER BY nome COLLATE NOCASE');
   return l.map((c) => ({ id: c.id, nome: c.nome, motoristaId: c.motorista_id, proprio: !!c.proprio, ativo: !!c.ativo,
-    parada: c.parado_de ? { de: c.parado_de, ate: c.parado_ate, motivo: c.parado_motivo } : null }));
+    parada: c.parado_de ? { de: c.parado_de, ate: c.parado_ate, motivo: c.parado_motivo } : null,
+    presenca: c.presenca ? (JSON.parse(c.presenca) as Presenca) : null }));
 }
 export async function salvarCaminhao(db: SQLiteDatabase, c: Omit<Caminhao, 'id'> & { id?: string }) {
+  const presenca = novaPresenca((await listarCaminhoes(db)).find((x) => x.id === c.id) ?? null, c, hoje());
   await gravar(db, 'caminhoes', c.id ?? randomUUID(), { nome: c.nome, motorista_id: c.motoristaId, proprio: Number(c.proprio), ativo: Number(c.ativo),
-    parado_de: c.parada?.de ?? null, parado_ate: c.parada?.ate ?? null, parado_motivo: c.parada?.motivo ?? '' });
+    parado_de: c.parada?.de ?? null, parado_ate: c.parada?.ate ?? null, parado_motivo: c.parada?.motivo ?? '',
+    presenca: presenca && JSON.stringify(presenca) });
   avisar('aqui');
 }
 
@@ -206,7 +210,7 @@ export async function criarAjuste(db: SQLiteDatabase, a: Omit<Ajuste, 'id' | 'cr
 }
 export const apagarAjuste = (db: SQLiteDatabase, id: string) => excluir(db, 'ajustes', id);
 
-/** Refaz os pontos do período atual com as regras de agora. Pontos escritos à mão e viagem com dado faltando ficam como estavam. */
+/** Refaz os pontos das viagens que ainda contam com as regras de agora. Pontos escritos à mão e viagem com dado faltando ficam como estavam. */
 export async function recalcularPeriodo(db: SQLiteDatabase): Promise<{ feitos: number; pulados: number }> {
   const regras = await lerRegras(db);
   const inicio = inicioPeriodo(regras.periodo, hoje());
@@ -231,17 +235,22 @@ export async function carregarPlacar(db: SQLiteDatabase) {
   const motoristas = await listarMotoristas(db);
   const lancamentos = await listarLancamentos(db);
   const ajustes = await listarAjustes(db);
-  const placar = montarPlacar(caminhoes, lancamentos, ajustes, inicioPeriodo(regras.periodo, hoje()), hoje());
+  const placar = montarPlacar(caminhoes, lancamentos, ajustes, inicioPeriodo(regras.periodo, hoje()), hoje(), regras.periodo === 'dia');
   return { regras, caminhoes, motoristas, lancamentos, ajustes, ordem: ordenar(placar, regras.criterio) };
 }
 export async function lerEscala(db: SQLiteDatabase, data: string) {
   const dados = await carregarPlacar(db);
   const linha = await db.getFirstAsync<{ itens: string }>('SELECT itens FROM escalas WHERE id = ? AND excluido = 0', data);
   const dia = conciliar(linha ? (JSON.parse(linha.itens) as ItemEscala[]) : [], dados.ordem, data);
-  return { ...dados, ...dia, mexida: !!linha };
+  // Lugares de carga já usados, do mais frequente para o menos, para virar botão.
+  const usos = new Map<string, number>();
+  for (const e of await db.getAllAsync<{ itens: string }>('SELECT itens FROM escalas WHERE excluido = 0 ORDER BY id DESC LIMIT 60'))
+    for (const i of JSON.parse(e.itens) as ItemEscala[]) if (i.local) usos.set(i.local, (usos.get(i.local) ?? 0) + 1);
+  const locais = [...usos].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([l]) => l);
+  return { ...dados, ...dia, locais, viagensDoDia: dados.lancamentos.filter((l) => l.data === data) };
 }
 export async function gravarEscala(db: SQLiteDatabase, data: string, itens: ItemEscala[]) {
-  await gravar(db, 'escalas', data, { itens: JSON.stringify(itens) });
+  await gravar(db, 'escalas', data, { itens: JSON.stringify(soOQueFoiMexido(itens)) });
   avisar('aqui');
 }
 export const apagarEscala = (db: SQLiteDatabase, data: string) => excluir(db, 'escalas', data);

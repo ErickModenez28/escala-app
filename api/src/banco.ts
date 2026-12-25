@@ -114,6 +114,8 @@ const MIGRACOES: string[][] = [
     `ALTER TABLE lancamentos ADD COLUMN conferir SMALLINT NOT NULL DEFAULT 0`,
     `CREATE INDEX ix_lancamentos_motorista ON lancamentos(empresa_id, motorista_id, data)`,
   ],
+  // 3: desde quando o caminhão roda e quando ficou parado, para a virada diária dos pontos.
+  [`ALTER TABLE caminhoes ADD COLUMN presenca TEXT`],
 ];
 
 async function migrar(b: Banco) {

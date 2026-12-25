@@ -34,6 +34,10 @@ export function dataFalada(iso: string, ref = hoje()): string {
   return `${DIAS[deISO(iso).getDay()]}, ${dataCurta(iso)}`;
 }
 
+export function horaAgora(d = new Date()): string {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 /** "630", "0630", "6:30" ou "6" viram "06:30"/"06:00". Devolve null se não for horário. */
 export function lerHora(texto: string): string | null {
   const t = texto.trim();

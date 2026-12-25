@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calcular, comCargas, daUnidade, MODELOS, regrasPadrao as semCargas, validar, type FatorNumero, type FatorLista } from '../src/lib/regras.ts';
-import { conciliar, horaDaPosicao, inicioPeriodo, montarPlacar, ordenar, sugestoes, estaParado, type Lancamento, type Parada } from '../src/lib/escala.ts';
+import { calcular, comCargas, daUnidade, MODELOS, semFaixasVazias, regrasPadrao as semCargas, validar, type FatorNumero, type FatorLista } from '../src/lib/regras.ts';
+import { conciliar, darHorario, inicioPeriodo, marcarChegada, montarPlacar, moverNaFila, separarDia, soOQueFoiMexido, novaPresenca, ordenar, sugestoes, estaParado, type Lancamento, type Parada } from '../src/lib/escala.ts';
 import { lerNumero, mostrar } from '../src/lib/numeros.ts';
 import { dataCompleta, lerHora } from '../src/lib/datas.ts';
 import { montarRelatorio, relatorioHtml, relatorioTexto } from '../src/lib/relatorio.ts';
@@ -46,7 +46,13 @@ test('avisa o que falta e ignora fator desligado', () => {
   assert.deepEqual(calcular(r, { km: 10 }), { pontos: 10, faltando: [], detalhe: [{ fator: 'Distância', entrada: '10 km', valor: 10 }] });
 });
 test('validação', () => {
-  for (const m of MODELOS) assert.equal(validar(m.criar()), null);
+  for (const m of MODELOS) if (m.criar().periodo !== 'dia') assert.equal(validar(m.criar()), null);
+  // O modelo por faixa vem em branco: não salva sem preencher, e linha sobrando não atrapalha.
+  const pf = MODELOS.find((m) => m.criar().periodo === 'dia')!.criar();
+  assert.match(validar(semFaixasVazias(pf))!, /"Distância".*valor/);
+  for (const f of pf.fatores) if (f.tipo === 'numero') { Object.assign(f.faixas[0], { ate: 100, valor: 2 }); f.faixas[4].valor = 5; }
+  assert.equal(validar(semFaixasVazias(pf)), null);
+  assert.equal((semFaixasVazias(pf).fatores[0] as FatorNumero).faixas.length, 2);
   const r = regrasPadrao(); (r.fatores[0] as FatorNumero).peso = 0;
   assert.match(validar(r)!, /maior que zero/);
   assert.equal(validar({ ...r, combinar: 'somar' }), null);
@@ -80,7 +86,6 @@ test('escala se ajusta a caminhão novo, desativado e repetido', () => {
   const p = montarPlacar([cam(1, 'A'), cam(3, 'C')], [], [], '', '9');
   assert.deepEqual(conciliar([{ caminhaoId: '2' }, { caminhaoId: '1', para: true }], p, '2026-12-25'), { vao: [{ caminhaoId: '3' }], parados: [{ caminhaoId: '1', para: true }] });
   assert.equal(conciliar([{ caminhaoId: '1' }, { caminhaoId: '3' }, { caminhaoId: '1' }], p, '2026-12-25').vao.length, 3);
-  assert.equal(horaDaPosicao(semCargas(), 3), '07:30');
 });
 test('férias tiram da escala no período, e o dono pode passar por cima', () => {
   const c = { ...cam(1, 'A'), parada: { de: '2026-12-25', ate: '2026-12-31', motivo: 'Férias' } as Parada };
@@ -105,7 +110,7 @@ test('sugestão prioriza o próprio caminhão e usa os últimos números', () =>
   assert.equal(s[0].valores.peso, 30);
 });
 test('na fila simples, km e peso são opcionais mas ficam na sugestão', () => {
-  const r = comCargas(MODELOS[1].criar(), [{ id: 'c1', nome: 'Adubo', valor: 1 }]);
+  const r = comCargas(MODELOS.find((m) => m.nome === 'Fila simples')!.criar(), [{ id: 'c1', nome: 'Adubo', valor: 1 }]);
   assert.deepEqual(calcular(r, {}), { pontos: 0, detalhe: [], faltando: [] });
   const s = sugestoes(r, [lanc(1, 1, '2026-12-01', 0, { destino: 'Franca', valores: { km: 90 } })], '1');
   assert.deepEqual([s[0].rotulo, s[0].valores], ['Franca', { km: 90 }]);
@@ -123,13 +128,139 @@ test('horários digitados', () => {
 test('relatório da escala: mesma ordem em texto e PDF, sem pontos a não ser que peça', () => {
   assert.equal(dataCompleta('2026-12-25'), 'Sexta, 25 de dezembro de 2026');
   const zero = { viagens: 0, ultima: null };
-  const ordem = [cam(1, 'Volvo <b>'), cam(2, 'Scania'), cam(3, 'Baú')].map((c, n) => ({ ...zero, caminhao: { ...c, motoristaId: n ? null : 'm' }, pontos: 1234 + n })) as unknown as Parameters<typeof montarRelatorio>[0]['ordem'];
-  const base = { data: '2026-12-25', ordem, regras: { ...regrasPadrao(), primeiraHora: '06:00', intervaloMin: 30 }, motoristas: [{ id: 'm', nome: 'José & Cia' }],
-    vao: [{ caminhaoId: '2', recado: 'Uberaba' }, { caminhaoId: '1', hora: '09:15' }], parados: [{ caminhaoId: '3', para: true }] };
+  const ordem = [cam(1, 'Volvo <b>'), cam(2, 'Scania'), cam(3, 'Baú'), cam(4, 'Truck')].map((c, n) => ({ ...zero, caminhao: { ...c, motoristaId: n ? null : 'm' }, pontos: 1234 + n })) as unknown as Parameters<typeof montarRelatorio>[0]['ordem'];
+  const base = { data: '2026-12-25', ordem, viagensDoDia: [], motoristas: [{ id: 'm', nome: 'José & Cia' }],
+    vao: [{ caminhaoId: '4' }, { caminhaoId: '1', hora: '09:15' }, { caminhaoId: '2', hora: '06:00', recado: 'Uberaba' }], parados: [{ caminhaoId: '3', para: true }] };
   const r = montarRelatorio({ ...base, comPontos: false });
-  assert.equal(relatorioTexto(r), '*Escala de carregamento*\nSexta, 25 de dezembro de 2026\n\n1. 06:00 - Scania: Uberaba\n2. 09:15 - Volvo <b> (José & Cia)\n\nParados: Baú');
+  assert.equal(relatorioTexto(r), '*Escala de carregamento*\nSexta, 25 de dezembro de 2026\n\n*06:00* - 1 caminhão\n1. Scania: Uberaba\n\n*09:15* - 1 caminhão\n2. Volvo <b> (José & Cia)\n\nAinda sem horário: Truck\n\nParados: Baú');
+  // Mensagem de uma turma só: sem falar de quem ficou de fora.
+  assert.equal(relatorioTexto(montarRelatorio({ ...base, comPontos: false, soHora: '09:15' })), '*Escala de carregamento*\nSexta, 25 de dezembro de 2026\n\n*09:15* - 1 caminhão\n1. Volvo <b> (José & Cia)');
   const html = relatorioHtml(r);
   assert.ok(html.includes('Volvo &#60;b&#62;') && html.includes('José &#38; Cia') && !html.includes('pts') && !html.includes('Pontos'));
   assert.ok(html.indexOf('Scania') < html.indexOf('Volvo'));
   assert.match(relatorioHtml(montarRelatorio({ ...base, empresa: 'Pai Transportes', comPontos: true })), /Pai Transportes[\s\S]*1\.235 pts/);
+});
+
+// ---------- virada diária
+const dia = (cs: ReturnType<typeof cam>[], ls: Lancamento[], hoje: string, aj: Parameters<typeof montarPlacar>[2] = []) =>
+  Object.fromEntries(montarPlacar(cs, ls, aj, '0000-00-00', hoje, true).map((p) => [p.caminhao.nome, p.pontos]));
+test('virada: 90 e 30 amanhecem 60 e 0', () => {
+  const cs = [cam(1, 'A'), cam(2, 'B'), cam(3, 'C')];
+  const ls = [lanc(1, 1, '2026-12-20', 90), lanc(2, 2, '2026-12-20', 30), lanc(3, 3, '2026-12-20', 50)];
+  assert.deepEqual(dia(cs, ls, '2026-12-20'), { A: 90, B: 30, C: 50 });
+  assert.deepEqual(dia(cs, ls, '2026-12-21'), { A: 60, B: 0, C: 20 });
+  // Sem viagem nova, nada muda; com viagem, conta de novo na outra virada.
+  assert.deepEqual(dia(cs, ls, '2026-12-25'), { A: 60, B: 0, C: 20 });
+  const mais = [...ls, lanc(4, 2, '2026-12-21', 70), lanc(5, 3, '2026-12-21', 10)];
+  assert.deepEqual(dia(cs, mais, '2026-12-21'), { A: 60, B: 70, C: 30 });
+  assert.deepEqual(dia(cs, mais, '2026-12-22'), { A: 30, B: 40, C: 0 });
+  assert.deepEqual(montarPlacar(cs, mais, [], '0000-00-00', '2026-12-22', true)[0].virada, { antes: 60, depois: 30 });
+});
+test('virada: quem ainda não carregou é o menor, e viagem esquecida entra no dia certo', () => {
+  const cs = [cam(1, 'A'), cam(2, 'B')];
+  assert.deepEqual(dia(cs, [lanc(1, 1, '2026-12-20', 90)], '2026-12-22'), { A: 90, B: 0 });
+  assert.deepEqual(dia(cs, [lanc(1, 1, '2026-12-20', 90), lanc(2, 2, '2026-12-19', 40)], '2026-12-22'), { A: 50, B: 0 });
+});
+test('virada: férias não seguram a conta, e a memória delas fica depois da volta', () => {
+  const ls = [lanc(1, 1, '2026-12-10', 20), lanc(2, 2, '2026-12-10', 20), lanc(3, 1, '2026-12-12', 100), lanc(4, 3, '2026-12-12', 130)];
+  const ferias = { ...cam(2, 'B'), parada: { de: '2026-12-11', ate: null, motivo: 'Férias' } as Parada };
+  const cs = [cam(1, 'A'), ferias, { ...cam(3, 'C') }];
+  assert.deepEqual(dia(cs, ls, '2026-12-15'), { A: 0, B: 0, C: 10 });
+  // Voltou no dia 15: o dono desliga a parada e ninguém muda de pontos.
+  const volta = { ...ferias, parada: null, presenca: novaPresenca(ferias, { ativo: true, parada: null }, '2026-12-15') };
+  assert.deepEqual(volta.presenca, { desde: null, fora: [{ de: '2026-12-11', ate: '2026-12-14' }] });
+  assert.deepEqual(dia([cs[0], volta, cs[2]], ls, '2026-12-15'), { A: 0, B: 0, C: 10 });
+  assert.deepEqual(dia([cs[0], volta, cs[2]], [...ls, lanc(9, 1, '2026-12-15', 5)], '2026-12-16'), { A: 5, B: 0, C: 10 });
+});
+test('virada: caminhão novo entra junto do menor, e o que saiu não mexe nos outros', () => {
+  const ls = [lanc(1, 1, '2026-12-01', 300), lanc(2, 2, '2026-12-01', 200)];
+  const novo = { ...cam(3, 'N'), presenca: novaPresenca(null, { ativo: true, parada: null }, '2026-12-10') };
+  assert.deepEqual(dia([cam(1, 'A'), cam(2, 'B'), novo], ls, '2026-12-10'), { A: 100, B: 0, N: 0 });
+  assert.deepEqual(dia([cam(1, 'A'), cam(2, 'B'), novo], [...ls, lanc(3, 2, '2026-12-10', 50)], '2026-12-11'), { A: 100, B: 50, N: 0 });
+  const b = cam(2, 'B');
+  const saiu = { ...b, ativo: false, presenca: novaPresenca(b, { ativo: false, parada: null }, '2026-12-10') };
+  assert.deepEqual(dia([cam(1, 'A'), saiu], ls, '2026-12-10'), { A: 100 });
+  // Saiu e voltou no mesmo dia: como se nada fosse.
+  assert.deepEqual(novaPresenca(saiu, { ativo: true, parada: null }, '2026-12-10')!.fora, []);
+});
+test('virada: o dono muda os pontos e vale na hora', () => {
+  const cs = [cam(1, 'A'), cam(2, 'B')];
+  const ls = [lanc(1, 1, '2026-12-20', 90), lanc(2, 2, '2026-12-20', 30)];
+  const aj = [{ id: 'x', caminhaoId: '2', data: '2026-12-21', pontos: 45, motivo: '', criadoEm: '' }];
+  assert.deepEqual(dia(cs, ls, '2026-12-21', aj), { A: 60, B: 45 });
+  assert.deepEqual(dia(cs, ls, '2026-12-22', aj), { A: 15, B: 0 });
+});
+
+// ---------- turmas
+const vinte = Array.from({ length: 20 }, (_, n) => cam(n + 1, `C${n + 1}`));
+const nomes = (l: { i: { caminhaoId: string } }[]) => l.map((x) => Number(x.i.caminhaoId));
+test('turmas: os 10 primeiros, os próximos 5 e os últimos 5, saindo da fila', () => {
+  // Pontos de trás para a frente: C20 tem menos.
+  const ordem = ordenar(montarPlacar(vinte, vinte.map((c, n) => lanc(n + 1, n + 1, '2026-12-23', 100 - n)), [], '', '2026-12-24'), 'pontos');
+  let { vao } = conciliar([], ordem, '2026-12-25');
+  const ver = () => separarDia(vao, ordem, []);
+  for (const [quantos, hora] of [[10, '06:00'], [5, '09:30'], [5, '08:00']] as const) vao = darHorario(vao, ver().fila.slice(0, quantos), hora);
+  const d = ver();
+  assert.deepEqual(d.turmas.map((t) => [t.hora, nomes(t.itens)]), [['06:00', [20, 19, 18, 17, 16, 15, 14, 13, 12, 11]], ['08:00', [5, 4, 3, 2, 1]], ['09:30', [10, 9, 8, 7, 6]]]);
+  assert.equal(d.fila.length, 0);
+  // Desfez a turma: voltam no lugar que os pontos mandam.
+  vao = darHorario(vao, d.turmas[1].itens);
+  assert.deepEqual(nomes(ver().fila), [5, 4, 3, 2, 1]);
+  // Mesmo horário entra na mesma turma.
+  vao = darHorario(vao, ver().fila.slice(0, 1), '09:30');
+  assert.equal(ver().turmas[1].itens.length, 6);
+});
+test('fila acompanha os pontos até alguém mudar a ordem à mão', () => {
+  const cs = vinte.slice(0, 4);
+  const ordem = (a: number, b: number) => ordenar(montarPlacar(cs, [lanc(1, 1, '2026-12-23', a), lanc(2, 2, '2026-12-23', b), lanc(3, 3, '2026-12-23', 50), lanc(4, 4, '2026-12-23', 60)], [], '', '2026-12-24'), 'pontos');
+  const o1 = ordem(10, 20), o2 = ordem(30, 20);
+  const { vao } = conciliar([], o1, '2026-12-25');
+  const chamado = soOQueFoiMexido(darHorario(vao, separarDia(vao, o1, []).fila.slice(3), '06:00'));
+  assert.equal(chamado.length, 1);
+  assert.deepEqual(nomes(separarDia(conciliar(chamado, o2, '2026-12-25').vao, o2, []).fila), [2, 1, 3]);
+  const movido = soOQueFoiMexido(moverNaFila(vao, separarDia(vao, o1, []).fila, 3, 0));
+  assert.deepEqual(nomes(separarDia(conciliar(movido, o2, '2026-12-25').vao, o2, []).fila), [4, 1, 2, 3]);
+});
+test('quem carregou sai da lista, e a segunda carga do dia continua', () => {
+  const cs = vinte.slice(0, 3);
+  const ordem = ordenar(montarPlacar(cs, [], [], '', '9'), 'pontos');
+  const vao = [{ caminhaoId: '1', hora: '06:00' }, { caminhaoId: '2', hora: '06:00' }, { caminhaoId: '3' }, { caminhaoId: '1' }];
+  assert.deepEqual(nomes(separarDia(vao, ordem, []).fila), [3, 1]);
+  const d = separarDia(vao, ordem, [{ caminhaoId: '1' }]);
+  assert.deepEqual([nomes(d.turmas[0].itens), nomes(d.fila), nomes(d.carregaram), nomes(d.comHora)], [[2], [3, 1], [1], [1, 2]]);
+  // Carregou sem ter sido chamado: também sai.
+  assert.deepEqual(nomes(separarDia(vao, ordem, [{ caminhaoId: '3' }]).fila), [1]);
+});
+test('da segunda viagem em diante vale a ordem de chegada, não os pontos', () => {
+  const cs = vinte.slice(0, 4);
+  // Pontos: C1 menos, C3 mais. C3 volta antes e carrega antes.
+  const ordem = ordenar(montarPlacar(cs, [lanc(1, 1, '2026-12-23', 10), lanc(2, 2, '2026-12-23', 20), lanc(3, 3, '2026-12-23', 30), lanc(4, 4, '2026-12-23', 40)], [], '', '2026-12-24'), 'pontos');
+  const viagens = (...ids: number[]) => ids.map((id) => ({ caminhaoId: String(id) }));
+  let { vao } = conciliar([], ordem, '2026-12-24');
+  let feitas = viagens(1, 3);
+  const ver = () => separarDia(vao, ordem, feitas);
+  const chega = (id: string, h: string) => { vao = conciliar(soOQueFoiMexido(marcarChegada(vao, ver(), id, feitas, h)), ordem, '2026-12-24').vao; };
+  chega('3', '10:20');
+  chega('1', '10:45');
+  assert.deepEqual([nomes(ver().chegada), nomes(ver().fila)], [[3, 1], [2, 4]]);
+  // Corrigiu a hora da chegada, mudou a ordem.
+  assert.deepEqual(nomes(separarDia(vao.map((i) => (i.caminhaoId === '1' && i.chegou ? { ...i, chegou: '09:00' } : i)), ordem, feitas).chegada), [1, 3]);
+  // Lançou a segunda viagem: sai. Voltou de novo: é a terceira.
+  feitas = viagens(1, 3, 3);
+  assert.deepEqual(nomes(ver().chegada), [1]);
+  chega('3', '15:00');
+  assert.deepEqual([nomes(ver().chegada), ver().chegada[1].i.vez], [[1, 3], 3]);
+  // Duas viagens lançadas sem ninguém marcar chegada: a próxima chegada entra na fila mesmo assim.
+  feitas = [...feitas, ...viagens(2, 2)];
+  chega('2', '16:00');
+  assert.deepEqual(nomes(ver().chegada), [1, 3, 2]);
+  // Chegou de novo antes de alguém lançar a primeira viagem.
+  vao = darHorario(vao, ver().fila, '17:00');
+  chega('4', '18:00');
+  assert.deepEqual([nomes(ver().chegada), nomes(ver().turmas[0].itens)], [[1, 3, 2, 4], [4]]);
+  feitas = [...feitas, ...viagens(4)];
+  assert.deepEqual([nomes(ver().chegada), ver().turmas.length], [[1, 3, 2, 4], 0]);
+  // Com horário, sai da ordem de chegada e entra na turma.
+  vao = darHorario(vao, ver().chegada.slice(0, 1), '19:00');
+  assert.deepEqual([nomes(ver().chegada), nomes(ver().turmas[0].itens)], [[3, 2, 4], [1]]);
 });

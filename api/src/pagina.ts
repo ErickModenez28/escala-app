@@ -1,5 +1,5 @@
 import { dataFalada } from '../../src/lib/datas.ts';
-import { conciliar, horaDaPosicao, inicioPeriodo, montarPlacar, NOME_PERIODO, ordenar, type Ajuste, type ItemEscala, type Lancamento } from '../../src/lib/escala.ts';
+import { conciliar, inicioPeriodo, montarPlacar, nomePeriodo, ordenar, separarDia, type Ajuste, type ItemEscala, type Lancamento } from '../../src/lib/escala.ts';
 import { mostrar } from '../../src/lib/numeros.ts';
 import { regrasPadrao, type Regras } from '../../src/lib/regras.ts';
 import type { Consulta } from './banco.ts';
@@ -13,25 +13,26 @@ export async function montarPagina(q: Consulta, empresa: { id: string; nome: str
   const [conf] = await q<{ valor: string }>(`SELECT valor FROM config WHERE empresa_id = $1 AND id = 'regras' AND excluido = 0`, [empresa.id]);
   const regras: Regras = conf ? JSON.parse(conf.valor) : regrasPadrao();
   const inicio = inicioPeriodo(regras.periodo, hoje);
-  const caminhoes = (await q<{ id: string; nome: string; parado_de: string | null; parado_ate: string | null; parado_motivo: string }>('SELECT id, nome, parado_de, parado_ate, parado_motivo FROM caminhoes WHERE empresa_id = $1 AND excluido = 0 AND ativo = 1', [empresa.id]))
-    .map((c) => ({ id: c.id, nome: c.nome, motoristaId: null, proprio: false, ativo: true, parada: c.parado_de ? { de: c.parado_de, ate: c.parado_ate, motivo: c.parado_motivo } : null }));
+  const caminhoes = (await q<{ id: string; nome: string; ativo: number; presenca: string | null; parado_de: string | null; parado_ate: string | null; parado_motivo: string }>('SELECT id, nome, ativo, presenca, parado_de, parado_ate, parado_motivo FROM caminhoes WHERE empresa_id = $1 AND excluido = 0', [empresa.id]))
+    .map((c) => ({ id: c.id, nome: c.nome, motoristaId: null, proprio: false, ativo: c.ativo === 1, presenca: c.presenca ? JSON.parse(c.presenca) : null, parada: c.parado_de ? { de: c.parado_de, ate: c.parado_ate, motivo: c.parado_motivo } : null }));
   const lancamentos = (await q<{ caminhao_id: string; data: string; pontos: number; criado_em: string }>(
     'SELECT caminhao_id, data, pontos, criado_em FROM lancamentos WHERE empresa_id = $1 AND excluido = 0 AND data >= $2 AND data <= $3', [empresa.id, inicio, hoje]))
     .map((l) => ({ caminhaoId: l.caminhao_id, data: l.data, pontos: Number(l.pontos), criadoEm: l.criado_em }) as Lancamento);
   const ajustes = (await q<{ caminhao_id: string; data: string; pontos: number }>(
     'SELECT caminhao_id, data, pontos FROM ajustes WHERE empresa_id = $1 AND excluido = 0 AND data >= $2 AND data <= $3', [empresa.id, inicio, hoje]))
     .map((a) => ({ caminhaoId: a.caminhao_id, data: a.data, pontos: Number(a.pontos) }) as Ajuste);
-  const placar = montarPlacar(caminhoes, lancamentos, ajustes, inicio, hoje);
+  const placar = montarPlacar(caminhoes, lancamentos, ajustes, inicio, hoje, regras.periodo === 'dia');
   const escalas = await q<{ id: string; itens: string }>('SELECT id, itens FROM escalas WHERE empresa_id = $1 AND excluido = 0 AND id >= $2 ORDER BY id LIMIT 3', [empresa.id, hoje]);
 
   const ordem = ordenar(placar, regras.criterio);
   const nome = new Map(caminhoes.map((c) => [c.id, c.nome]));
   const secoes = escalas.map((e) => {
     const dia = conciliar(JSON.parse(e.itens) as ItemEscala[], ordem, e.id);
-    const vao = dia.vao;
+    const { comHora, fila, chegada } = separarDia(dia.vao, ordem, lancamentos.filter((l) => l.data === e.id));
+    const espera = fila.map(({ i }) => nome.get(i.caminhaoId)!);
     const parados = dia.parados.map((i) => nome.get(i.caminhaoId)!);
-    return `<h2>Escala: ${h(dataFalada(e.id, hoje))}</h2><ol>${vao.map((i, n) =>
-      `<li><b>${h(nome.get(i.caminhaoId)!)}</b><span>${h(i.hora ?? horaDaPosicao(regras, n))}</span>${i.recado ? `<small>${h(i.recado)}</small>` : ''}</li>`).join('')}</ol>${
+    return `<h2>Escala: ${h(dataFalada(e.id, hoje))}</h2><ol>${comHora.map(({ i }) =>
+      `<li><b>${h(nome.get(i.caminhaoId)!)}</b><span>${h(i.hora!)}</span>${i.local || i.recado ? `<small>${h([i.local, i.recado].filter(Boolean).join(' · '))}</small>` : ''}</li>`).join('')}</ol>${chegada.length ? `<p>Por ordem de chegada: ${h(chegada.map(({ i }, n) => `${n + 1}. ${nome.get(i.caminhaoId)!}`).join(', '))}</p>` : ''}${espera.length ? `<p>Ainda sem horário: ${h(espera.join(', '))}</p>` : ''}${
       parados.length ? `<p>Parados: ${h(parados.join(', '))}</p>` : ''}`;
   });
 
@@ -45,7 +46,7 @@ export async function montarPagina(q: Consulta, empresa: { id: string; nome: str
   const hora = new Intl.DateTimeFormat('pt-BR', { timeZone: fuso, hour: '2-digit', minute: '2-digit' }).format(agora);
 
   return pagina(empresa.nome, `<header><h1>${h(empresa.nome)}</h1><p>Consulta feita hoje às ${hora}</p></header><main>${secoes.join('') || '<p>Nenhuma escala definida para os próximos dias.</p>'}
-    <h2>Placar ${NOME_PERIODO[regras.periodo]}</h2><p>Média da frota: ${mostrar(media, porPontos ? 0 : 1)} ${porPontos ? 'pontos' : 'viagens'}. O risco na barra marca a média.</p>
+    <h2>Placar ${nomePeriodo(regras.periodo, porPontos)}</h2><p>Média da frota: ${mostrar(media, porPontos ? 0 : 1)} ${porPontos ? 'pontos' : 'viagens'}. O risco na barra marca a média.</p>
     <ul>${linhas.join('')}</ul></main>`);
 }
 
