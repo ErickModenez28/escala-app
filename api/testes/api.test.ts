@@ -155,6 +155,40 @@ test('dados estranhos são recusados inteiros', async () => {
   assert.equal((await sinc(c.token, 0, { caminhoes: Array.from({ length: 501 }, (_, i) => caminhao(`c${i}`, 'A', 1)) })).status, 413);
 });
 
+test('sincronizar vai poucas vezes ao banco, tenha quantos registros tiver', async () => {
+  let idas = 0;
+  const contado: Banco = {
+    consulta: (sql, p) => (idas++, banco.consulta(sql, p)),
+    transacao: (f) => (idas += 2, banco.transacao((q) => f((sql, p) => (idas++, q(sql, p))))),
+    fechar: async () => {},
+  };
+  const outro = await criarServidor(contado, { urlPublica: 'https://x' });
+  const c = await novaConta();
+  const mandar = async (mudancas: object) => {
+    idas = 0;
+    const r = await outro.inject({ method: 'POST', url: '/sincronizar', payload: { desde: 0, mudancas }, headers: { authorization: `Bearer ${c.token}` } });
+    assert.equal(r.statusCode, 200, r.body);
+    return idas;
+  };
+  assert.ok((await mandar({})) <= 5, `${idas} idas sem nada novo`);
+  const cheio = { caminhoes: [caminhao('c1', 'A', 1)], lancamentos: Array.from({ length: 499 }, (_, i) => viagem(`v${i}`, 'c1', 1, '2026-12-01', 1)) };
+  assert.ok((await mandar(cheio)) <= 7, `${idas} idas com 500 registros`);
+  await outro.close();
+});
+
+test('os valores voltam idênticos, e repetido no mesmo envio fica o mais novo', async () => {
+  const c = await novaConta();
+  const texto = `Zé "da" \\ carga\n\t{},'; DROP -- 🚚 ç`;
+  const v = { ...viagem('v1', 'c1', 1234.5678901234567, '2026-12-01', 7), destino: texto, valores: '{"km":0.1,"n":"\\u0000"}', manual: 1 };
+  const envio = { caminhoes: [caminhao('c1', 'Novo', 9), caminhao('c1', 'Velho', 5)], lancamentos: [v] };
+  assert.equal((await sinc(c.token, 0, envio)).status, 200);
+  const r = (await sinc(c.token, 0)).corpo.mudancas;
+  assert.deepEqual(r.lancamentos, [v]);
+  assert.deepEqual(r.caminhoes, [caminhao('c1', 'Novo', 9)]);
+  // Emoji cortado ao meio pelo limite de letras do celular.
+  assert.equal((await sinc(c.token, 0, { caminhoes: [caminhao('c2', 'Volvo \ud83d', 1)] })).status, 200);
+});
+
 test('histórico grande chega completo em páginas', async () => {
   const c = await novaConta();
   await sinc(c.token, 0, { caminhoes: [caminhao('c1', 'A', 1)] });

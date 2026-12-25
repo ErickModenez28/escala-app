@@ -1,0 +1,8 @@
+// O Windows recusa caminhos com mais de 260 letras, e os do código nativo passam disso.
+// Compila numa pasta curta e manda o CMake resumir os nomes longos. Usado pelo gerar-apk.ps1.
+allprojects { projeto ->
+  projeto.pluginManager.withPlugin('com.android.application') {
+    projeto.android.externalNativeBuild.cmake.buildStagingDirectory = new File('C:/Android/cxx')
+    projeto.android.defaultConfig.externalNativeBuild.cmake.arguments '-DCMAKE_OBJECT_PATH_MAX=200'
+  }
+}

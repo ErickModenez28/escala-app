@@ -31,7 +31,7 @@ npm --prefix api test
 
 ## Colocar a API no ar
 
-1. No Neon, crie um projeto na região AWS US East 2 (Ohio) e copie o endereço de conexão.
+1. No Neon, crie um projeto na região AWS South America East 1 (São Paulo) e copie o endereço de conexão.
 2. No Render, New > Blueprint, escolha este repositório. O `render.yaml` configura tudo e pede só o `DATABASE_URL`: cole ali, nunca no git nem em conversa.
 3. As tabelas são criadas sozinhas na primeira partida. `/saude` responde `{"ok":true}` quando está no ar.
 

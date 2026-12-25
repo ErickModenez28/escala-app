@@ -244,34 +244,41 @@ export async function criarServidor(banco: Banco, o: Opcoes) {
       const ultimo = Number(e.seq);
       let seq = ultimo - total;
       const teto = Date.now() + FOLGA_RELOGIO;
+      // Tudo de uma tabela vai num comando só: o banco fica longe da API e cada ida custa caro.
       for (const t of NOMES) {
         const cols = Object.keys(TABELAS[t].colunas);
+        const linhas = new Map<string, Record<string, unknown>>();
         for (const l of (b.mudancas[t] as Linha[] | undefined) ?? []) {
+          seq++;
           // Vale a edição mais nova. Celular com relógio adiantado não ganha para sempre.
-          await q(
-            `INSERT INTO ${t} AS x (empresa_id, id, seq, atualizado_em, excluido, ${cols.join(', ')})
-             VALUES ($1, $2, $3, $4, $5, ${cols.map((_, i) => `$${i + 6}`).join(', ')})
-             ON CONFLICT (empresa_id, id) DO UPDATE SET seq = excluded.seq, atualizado_em = excluded.atualizado_em,
-               excluido = excluded.excluido, ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}
-             WHERE excluded.atualizado_em > x.atualizado_em`,
-            [u.empresa_id, l.id, ++seq, Math.min(l.atualizado_em, teto), l.excluido, ...cols.map((c) => l[c] ?? null)]);
+          const em = Math.min(l.atualizado_em, teto);
+          const outra = linhas.get(l.id);
+          if (outra && em <= (outra.atualizado_em as number)) continue;
+          // Emoji cortado ao meio não é JSON válido para o Postgres.
+          linhas.set(l.id, { id: l.id, seq, atualizado_em: em, excluido: l.excluido,
+            ...Object.fromEntries(cols.map((c) => { const v = l[c] ?? null; return [c, typeof v === 'string' ? v.toWellFormed() : v]; })) });
         }
+        if (!linhas.size) continue;
+        await q(
+          `INSERT INTO ${t} AS x (empresa_id, id, seq, atualizado_em, excluido, ${cols.join(', ')})
+           SELECT $1::uuid, id, seq, atualizado_em, excluido, ${cols.join(', ')} FROM jsonb_populate_recordset(NULL::${t}, $2::text::jsonb)
+           ON CONFLICT (empresa_id, id) DO UPDATE SET seq = excluded.seq, atualizado_em = excluded.atualizado_em,
+             excluido = excluded.excluido, ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}
+           WHERE excluded.atualizado_em > x.atualizado_em`,
+          [u.empresa_id, JSON.stringify([...linhas.values()])]);
       }
       // Se o celular diz estar à frente do servidor, o banco foi refeito: manda tudo de novo.
       const desde = b.desde > ultimo ? 0 : b.desde;
-      const achados: { tabela: string; seq: number; linha: Record<string, unknown> }[] = [];
-      for (const t of NOMES) {
-        const linhas = await q<Record<string, unknown>>(
-          `SELECT seq, id, atualizado_em, excluido, ${Object.keys(TABELAS[t].colunas).join(', ')} FROM ${t}
-            WHERE empresa_id = $1 AND seq > $2 ORDER BY seq LIMIT ${LOTE + 1}`, [u.empresa_id, desde]);
-        for (const { seq: s, ...linha } of linhas) achados.push({ tabela: t, seq: Number(s), linha: { ...linha, atualizado_em: Number(linha.atualizado_em) } });
-      }
-      achados.sort((a, c) => a.seq - c.seq);
+      const achados = await q<{ tabela: string; seq: string | number; linha: Record<string, unknown> }>(
+        `SELECT * FROM (${NOMES.map((t) => `(SELECT '${t}' AS tabela, seq, json_build_object(${
+          ['id', 'atualizado_em', 'excluido', ...Object.keys(TABELAS[t].colunas)].map((c) => `'${c}', ${c}`).join(', ')}) AS linha
+          FROM ${t} WHERE empresa_id = $1 AND seq > $2 ORDER BY seq LIMIT ${LOTE + 1})`).join(' UNION ALL ')}) tudo
+         ORDER BY seq LIMIT ${LOTE + 1}`, [u.empresa_id, desde]);
       const mais = achados.length > LOTE;
       const pagina = achados.slice(0, LOTE);
       const mudancas: Record<string, unknown[]> = {};
       for (const a of pagina) (mudancas[a.tabela] ??= []).push(a.linha);
-      return { ate: mais ? pagina[pagina.length - 1].seq : ultimo, mais, mudancas };
+      return { ate: mais ? Number(pagina[pagina.length - 1].seq) : ultimo, mais, mudancas };
     });
   });
 

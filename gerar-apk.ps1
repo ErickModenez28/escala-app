@@ -21,7 +21,7 @@ Get-Content "$chave\chave.properties" | ForEach-Object { $k, $v = $_ -split '=',
 npx expo prebuild --platform android --no-install --clean
 if ($LASTEXITCODE) { exit 1 }
 # Só os processadores de celular de verdade; nada de baixar outro Java sozinho.
-& .\android\gradlew.bat -p android app:assembleRelease '-PreactNativeArchitectures=arm64-v8a,armeabi-v7a' '-Porg.gradle.java.installations.auto-download=false' '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' --build-cache --console=plain
+& .\android\gradlew.bat -p android -I "$PSScriptRoot\caminhos-curtos.gradle" app:assembleRelease '-PreactNativeArchitectures=arm64-v8a,armeabi-v7a' '-Porg.gradle.java.installations.auto-download=false' '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' --build-cache --console=plain
 if ($LASTEXITCODE) { exit 1 }
 $versao = (Get-Content app.json -Raw -Encoding UTF8 | ConvertFrom-Json).expo.version
 Copy-Item android\app\build\outputs\apk\release\app-release.apk "Escala-$versao.apk" -Force

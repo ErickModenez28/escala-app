@@ -1,9 +1,9 @@
-# Publica a API no Render. O banco fica no Neon, na mesma região.
+# Publica a API no Render. O banco fica no Neon, em São Paulo; a Virgínia é a região do Render mais perto de lá.
 services:
   - type: web
     name: escala-api
     runtime: node
-    region: ohio
+    region: virginia
     plan: free
     buildCommand: npm --prefix api ci --omit=dev
     startCommand: node api/src/inicio.ts
