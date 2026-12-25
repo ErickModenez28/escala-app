@@ -1,0 +1,30 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "escala-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "C:/Projetos/escala-app",
+        "run",
+        "web",
+        "--",
+        "--port",
+        "8090"
+      ],
+      "port": 8090
+    },
+    {
+      "name": "escala-api",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "C:/Projetos/escala-app/api",
+        "run",
+        "start"
+      ],
+      "port": 3333
+    }
+  ]
+}

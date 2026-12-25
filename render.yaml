@@ -1,0 +1,28 @@
+# Publica a API no Render. O banco fica no Neon, na mesma região.
+services:
+  - type: web
+    name: escala-api
+    runtime: node
+    region: ohio
+    plan: free
+    buildCommand: npm --prefix api ci --omit=dev
+    startCommand: node api/src/inicio.ts
+    healthCheckPath: /saude
+    # Mudança só no app não republica a API.
+    buildFilter:
+      paths:
+        - api/**
+        - src/lib/**
+        - render.yaml
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: PROXY
+        value: "1"
+      # Perguntado na hora de criar. Tem senha: só no painel do Render.
+      - key: DATABASE_URL
+        sync: false

@@ -39,3 +39,15 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+# @generated expo skills start
+.claude/skills/expo-sqlite
+# @generated expo skills end
+
+# API
+api/node_modules/
+api/dados/
+api/.env
+api/.env.backup
+escala-backups/
+*.keystore
+*.apk

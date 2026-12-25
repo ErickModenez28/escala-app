@@ -1,0 +1,30 @@
+{
+  "name": "escala-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --watch src/inicio.ts",
+    "start": "node src/inicio.ts",
+    "admin": "node src/admin.ts",
+    "backup": "node src/backup.ts",
+    "restaurar": "node src/backup.ts restaurar",
+    "test": "node --test \"testes/*.test.ts\"",
+    "tipos": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "@fastify/rate-limit": "^11.3.1",
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.1.2"
+  }
+}
