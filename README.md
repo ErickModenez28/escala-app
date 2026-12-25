@@ -74,3 +74,15 @@ Depois de publicado, não mude `android.package` em `app.json`: o Android tratar
 ## Como os celulares se entendem
 
 Cada registro leva a hora da última mudança, e vale a mais nova. A escala de um dia é um registro só: se duas pessoas mexerem na mesma escala sem internet, fica a versão de quem salvou por último. Viagens e ajustes são registros separados e nunca se atropelam.
+
+## Quem pode o quê
+
+| | Dono | Equipe | Motorista |
+|---|---|---|---|
+| Entra com | e-mail e senha | convite, e-mail e senha | só o código, de um uso, que o dono gera em Ajustes, Motoristas |
+| Escala, pontos, regras, cadastros | vê, muda e compartilha | vê, muda e compartilha | não vê |
+| Viagens | todas | todas | informa as dele, no caminhão dele, e corrige até serem conferidas |
+| Convites, link público, apagar conta | sim | não | não |
+
+Quem barra é a API (`api/src/motorista.ts`), não só a tela: para o motorista, ela devolve apenas o que é dele, sem pontos, e refaz a conta de cada viagem que chega.
+Viagem informada por motorista já conta no placar e fica marcada para conferir até o dono aprovar ou mudar.

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { AcessoMotorista } from '@/componentes/acesso-motorista';
 import { FormMotorista } from '@/componentes/cadastro-rapido';
 import { LinhaCadastro } from '@/componentes/lista-cadastro';
 import { Botao, Janela, Tela, Vazio } from '@/componentes/ui';
@@ -21,6 +22,7 @@ export default function Motoristas() {
       ))}
       <Janela aberta={!!edita} titulo={atual ? 'Editar motorista' : 'Novo motorista'} onFechar={fechar}>
         <FormMotorista key={atual?.id ?? 'novo'} inicial={atual} onFechar={fechar} onSalvo={async () => recarregar()} />
+        {atual ? <AcessoMotorista key={`acesso-${atual.id}`} motorista={atual} /> : null}
         {atual ? (
           <Botao tipo={atual.ativo ? 'perigo' : 'claro'} texto={atual.ativo ? 'Desativar' : 'Reativar'}
             onPress={async () => { await salvarMotorista(db, { ...atual, ativo: !atual.ativo }); fechar(); await recarregar(); }} />

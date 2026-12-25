@@ -1,10 +1,10 @@
+import { useRouter } from 'expo-router';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { descreverParada } from '@/componentes/parada';
 import { Botao, BotaoIcone, Campo, cor, Janela, Nota, s, Tela, Titulo, Vazio } from '@/componentes/ui';
-import { compartilharTexto } from '@/lib/backup';
 import { apagarEscala, gravarEscala, lerEscala } from '@/lib/banco';
 import { dataFalada, hoje, lerHora, somarDias } from '@/lib/datas';
 import { horaDaPosicao, NOME_PERIODO, type ItemEscala } from '@/lib/escala';
@@ -12,6 +12,7 @@ import { mostrar } from '@/lib/numeros';
 import { useDados } from '@/lib/usar-dados';
 
 export default function Escala() {
+  const router = useRouter();
   const [data, setData] = useState(() => somarDias(hoje(), 1));
   const { db, dados, recarregar } = useDados(useCallback((b: SQLiteDatabase) => lerEscala(b, data), [data]));
   const [aberto, setAberto] = useState<{ parado: boolean; n: number } | null>(null);
@@ -19,14 +20,12 @@ export default function Escala() {
   const [posicao, setPosicao] = useState('');
   const [hora, setHora] = useState('');
   const [erro, setErro] = useState('');
-  const [copiado, setCopiado] = useState(false);
   if (!dados) return <Tela>{null}</Tela>;
   if (dados.ordem.length === 0) return <Tela><Vazio icone="format-list-numbered" texto="Quando houver caminhões cadastrados, a ordem de carregamento aparece aqui." /></Tela>;
 
-  const { vao, parados, regras, ordem, motoristas } = dados;
+  const { vao, parados, regras, ordem } = dados;
   const placarDe = (id: string) => ordem.find((p) => p.caminhao.id === id)!;
   const nomeDe = (id: string) => placarDe(id).caminhao.nome;
-  const motoristaDe = (id: string) => motoristas.find((m) => m.id === placarDe(id).caminhao.motoristaId)?.nome;
   const horaDe = (i: ItemEscala, pos: number) => i.hora ?? horaDaPosicao(regras, pos);
   const motivo = (id: string) => {
     const p = placarDe(id);
@@ -36,7 +35,6 @@ export default function Escala() {
   };
 
   async function gravar(novosVao: ItemEscala[], novosParados = parados) {
-    setCopiado(false);
     await gravarEscala(db, data, [...novosVao, ...novosParados]);
     await recarregar();
   }
@@ -45,14 +43,6 @@ export default function Escala() {
     const [x] = l.splice(de, 1);
     l.splice(para, 0, x);
     return gravar(l);
-  }
-  async function compartilhar() {
-    const linhas = vao.map((i, n) => `${n + 1}. ${horaDe(i, n)} - ${nomeDe(i.caminhaoId)}${motoristaDe(i.caminhaoId) ? ` (${motoristaDe(i.caminhaoId)})` : ''}${i.recado ? `: ${i.recado}` : ''}`);
-    if (parados.length) linhas.push('', `Parados: ${parados.map((i) => nomeDe(i.caminhaoId)).join(', ')}`);
-    await compartilharTexto([`*Escala: ${dataFalada(data)}*`, '', ...linhas].join('\n'));
-    // Enviou, está valendo: congela a ordem mesmo que os pontos mudem depois.
-    await gravar(vao);
-    if (Platform.OS === 'web') setCopiado(true);
   }
 
   const item = aberto ? (aberto.parado ? parados : vao)[aberto.n] : undefined;
@@ -80,7 +70,7 @@ export default function Escala() {
   }
 
   return (
-    <Tela rodape={<Botao icone="share-variant" texto={copiado ? 'Texto copiado' : 'Enviar escala'} onPress={() => compartilhar()} />}>
+    <Tela rodape={<Botao icone="share-variant" texto="Enviar escala" onPress={() => router.push({ pathname: '/enviar/[data]', params: { data } })} />}>
       <View style={s.linha}>
         <BotaoIcone icone="chevron-left" rotulo="Dia anterior" inativo={data <= hoje()} onPress={() => setData(somarDias(data, -1))} />
         <Text style={e.data}>{dataFalada(data)}</Text>

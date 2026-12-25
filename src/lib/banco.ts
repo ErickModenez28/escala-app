@@ -8,7 +8,7 @@ import {
 } from './escala';
 import { calcular, comCargas, regrasPadrao, type Calculo, type Opcao, type Regras } from './regras';
 
-const VERSAO = 1;
+const VERSAO = 2;
 
 /**
  * Tabelas que vão para a nuvem. Todas têm também: id, atualizado_em (ms), excluido e sujo.
@@ -19,7 +19,7 @@ export const TABELAS = {
   motoristas: ['nome', 'telefone', 'ativo'],
   caminhoes: ['nome', 'motorista_id', 'proprio', 'ativo', 'parado_de', 'parado_ate', 'parado_motivo'],
   cargas: ['nome', 'valor', 'ativo'],
-  lancamentos: ['caminhao_id', 'motorista_id', 'data', 'destino', 'obs', 'valores', 'detalhe', 'pontos', 'manual', 'criado_em'],
+  lancamentos: ['caminhao_id', 'motorista_id', 'data', 'destino', 'obs', 'valores', 'detalhe', 'pontos', 'manual', 'criado_em', 'conferir'],
   ajustes: ['caminhao_id', 'data', 'pontos', 'motivo', 'criado_em'],
   escalas: ['itens'],
   config: ['valor'],
@@ -36,7 +36,7 @@ export async function prepararBanco(db: SQLiteDatabase) {
   if (v > VERSAO) throw new Error('Os dados são de uma versão mais nova do app.');
   if (v === VERSAO) return;
   await db.withTransactionAsync(async () => {
-    await db.execAsync(`
+    if (v < 1) await db.execAsync(`
       CREATE TABLE motoristas (${CONTROLE}, nome TEXT NOT NULL, telefone TEXT NOT NULL, ativo INTEGER NOT NULL);
       CREATE TABLE caminhoes (${CONTROLE}, nome TEXT NOT NULL, motorista_id TEXT, proprio INTEGER NOT NULL, ativo INTEGER NOT NULL,
         parado_de TEXT, parado_ate TEXT, parado_motivo TEXT NOT NULL);
@@ -51,8 +51,9 @@ export async function prepararBanco(db: SQLiteDatabase) {
       CREATE TABLE escalas (${CONTROLE}, itens TEXT NOT NULL);
       CREATE TABLE config (${CONTROLE}, valor TEXT NOT NULL);
       CREATE TABLE preferencias (chave TEXT PRIMARY KEY NOT NULL, valor TEXT NOT NULL);
-      PRAGMA user_version = 1;
     `);
+    if (v < 2) await db.execAsync('ALTER TABLE lancamentos ADD COLUMN conferir INTEGER NOT NULL DEFAULT 0');
+    await db.execAsync(`PRAGMA user_version = ${VERSAO}`);
   });
 }
 
@@ -77,7 +78,8 @@ async function gravar(db: SQLiteDatabase, tabela: Tabela, id: string, linha: Rec
      ON CONFLICT(id) DO UPDATE SET sujo = 1, excluido = excluded.excluido,
        atualizado_em = MAX(excluded.atualizado_em, ${tabela}.atualizado_em + 1),
        ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}`,
-    [id, Date.now(), excluido, ...cols.map((c) => linha[c] ?? null)]);
+    // Backup antigo não tem "conferir".
+    [id, Date.now(), excluido, ...cols.map((c) => linha[c] ?? (c === 'conferir' ? 0 : null))]);
 }
 async function excluir(db: SQLiteDatabase, tabela: Tabela, id: string) {
   await db.runAsync(`UPDATE ${tabela} SET excluido = 1, sujo = 1, atualizado_em = MAX(?, atualizado_em + 1) WHERE id = ?`, Date.now(), id);
@@ -155,11 +157,11 @@ export async function salvarCaminhao(db: SQLiteDatabase, c: Omit<Caminhao, 'id'>
 // ---------- lançamentos ----------
 type LinhaLanc = {
   id: string; caminhao_id: string; motorista_id: string | null; data: string; destino: string;
-  obs: string; valores: string; detalhe: string; pontos: number; manual: number; criado_em: string;
+  obs: string; valores: string; detalhe: string; pontos: number; manual: number; criado_em: string; conferir: number;
 };
 const paraLanc = (l: LinhaLanc): Lancamento => ({
   id: l.id, caminhaoId: l.caminhao_id, motoristaId: l.motorista_id, data: l.data, destino: l.destino,
-  obs: l.obs, valores: JSON.parse(l.valores), detalhe: JSON.parse(l.detalhe), pontos: l.pontos, manual: !!l.manual, criadoEm: l.criado_em,
+  obs: l.obs, valores: JSON.parse(l.valores), detalhe: JSON.parse(l.detalhe), pontos: l.pontos, manual: !!l.manual, criadoEm: l.criado_em, conferir: !!l.conferir,
 });
 
 export async function listarLancamentos(db: SQLiteDatabase, caminhaoId?: string): Promise<Lancamento[]> {
@@ -172,13 +174,21 @@ export async function listarLancamentos(db: SQLiteDatabase, caminhaoId?: string)
 
 export async function salvarLancamento(
   db: SQLiteDatabase,
-  l: Omit<Lancamento, 'id' | 'detalhe' | 'pontos' | 'manual' | 'criadoEm'> & { id?: string; criadoEm?: string; pontosManual?: number },
+  l: Omit<Lancamento, 'id' | 'detalhe' | 'pontos' | 'manual' | 'criadoEm' | 'conferir'> & { id?: string; criadoEm?: string; pontosManual?: number; conferir?: boolean },
   calculo: Calculo,
 ) {
   await gravar(db, 'lancamentos', l.id ?? randomUUID(), {
     caminhao_id: l.caminhaoId, motorista_id: l.motoristaId, data: l.data, destino: l.destino.trim(), obs: l.obs.trim(),
     valores: JSON.stringify(l.valores), detalhe: JSON.stringify(calculo.detalhe), pontos: l.pontosManual ?? calculo.pontos,
-    manual: Number(l.pontosManual !== undefined), criado_em: l.criadoEm ?? new Date().toISOString(),
+    manual: Number(l.pontosManual !== undefined), criado_em: l.criadoEm ?? new Date().toISOString(), conferir: Number(l.conferir ?? false),
+  });
+  avisar('aqui');
+}
+/** O dono olhou o que os motoristas informaram e está certo. Daí em diante só ele mexe. */
+export async function conferirLancamentos(db: SQLiteDatabase, ids: string[]) {
+  await db.withTransactionAsync(async () => {
+    for (const id of ids)
+      await db.runAsync('UPDATE lancamentos SET conferir = 0, sujo = 1, atualizado_em = MAX(?, atualizado_em + 1) WHERE id = ?', Date.now(), id);
   });
   avisar('aqui');
 }

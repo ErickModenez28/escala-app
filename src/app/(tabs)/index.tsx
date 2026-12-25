@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Botao, cor, Icon, Nota, Tela, Vazio } from '@/componentes/ui';
 import { carregarPlacar, lerPreferencia } from '@/lib/banco';
 import { hoje } from '@/lib/datas';
+import { API_URL, escolherInicio } from '@/lib/nuvem';
 import { useDados } from '@/lib/usar-dados';
 
 async function carregar(db: SQLiteDatabase) {
@@ -16,13 +17,14 @@ async function carregar(db: SQLiteDatabase) {
   return {
     caminhoes: caminhoes.filter((c) => c.ativo), motoristas,
     deHoje: lancamentos.filter((l) => l.data === hoje()),
+    paraConferir: lancamentos.filter((l) => l.conferir).length,
     pedirBackup: lancamentos.length >= 5 && dias > 7,
   };
 }
 
 export default function Lancar() {
   const router = useRouter();
-  const { dados } = useDados(carregar);
+  const { db, dados } = useDados(carregar);
   if (!dados) return <Tela>{null}</Tela>;
   if (dados.caminhoes.length === 0)
     return (
@@ -30,6 +32,12 @@ export default function Lancar() {
         <Vazio icone="truck" texto="Comece cadastrando os caminhões que entram na escala.">
           <Botao texto="Cadastrar caminhões" icone="plus" onPress={() => router.push('/cadastros/caminhoes')} />
         </Vazio>
+        {API_URL ? (
+          <>
+            <Botao tipo="claro" icone="cloud-sync" texto="Já tenho conta" onPress={() => router.push('/conta')} />
+            <Botao tipo="claro" icone="account-hard-hat" texto="Sou motorista" onPress={() => escolherInicio(db, null)} />
+          </>
+        ) : null}
       </Tela>
     );
   return (
@@ -38,6 +46,13 @@ export default function Lancar() {
         <Pressable accessibilityRole="button" style={e.aviso} onPress={() => router.push('/ajustes')}>
           <Icon name="alert" size={24} color={cor.tinta} />
           <Text style={e.avisoTexto}>Faz mais de uma semana sem backup. Toque para guardar uma cópia.</Text>
+        </Pressable>
+      ) : null}
+      {dados.paraConferir ? (
+        <Pressable accessibilityRole="button" style={e.conferir} onPress={() => router.push('/conferir')}>
+          <Icon name="clipboard-check" size={26} color="#FFFFFF" />
+          <Text style={[e.avisoTexto, { color: '#FFFFFF', fontWeight: '700' }]}>{dados.paraConferir === 1 ? '1 viagem informada por motorista' : `${dados.paraConferir} viagens informadas por motoristas`}. Toque para conferir.</Text>
+          <Icon name="chevron-right" size={26} color="#FFFFFF" />
         </Pressable>
       ) : null}
       <Nota>Qual caminhão carregou?</Nota>
@@ -72,6 +87,7 @@ const e = StyleSheet.create({
   sub: { fontSize: 15, color: cor.suave },
   selo: { flexDirection: 'row', gap: 4, alignItems: 'center' },
   seloTexto: { fontSize: 14, fontWeight: '600', color: cor.verde },
+  conferir: { flexDirection: 'row', gap: 10, alignItems: 'center', padding: 14, borderRadius: 12, backgroundColor: cor.verde },
   aviso: { flexDirection: 'row', gap: 10, alignItems: 'center', padding: 14, borderRadius: 12, backgroundColor: cor.amareloClaro, borderWidth: 1, borderColor: cor.amarelo },
   avisoTexto: { flex: 1, fontSize: 16, lineHeight: 22, color: cor.tinta },
 });

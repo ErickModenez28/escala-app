@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 
 import { Botao, BotaoIcone, Campo, Cartao, cor, Janela, Marcar, Nota, Opcoes, s, Tela, Titulo } from '@/componentes/ui';
+import { CodigoMotorista } from '@/componentes/codigo-motorista';
 import { compartilharTexto } from '@/lib/backup';
 import { lerPreferencia } from '@/lib/banco';
 import { dataFalada, paraISO } from '@/lib/datas';
@@ -40,7 +41,7 @@ export default function Conta() {
     : <Fora db={db} recarregar={recarregar} />;
 }
 
-type Modo = 'criar' | 'entrar' | 'convite';
+type Modo = 'criar' | 'entrar' | 'convite' | 'motorista';
 function Fora({ db, recarregar }: { db: SQLiteDatabase; recarregar: () => Promise<void> }) {
   const [modo, setModo] = useState<Modo>('criar');
   const [f, setF] = useState({ empresa: '', nome: '', email: '', senha: '', codigo: '' });
@@ -64,8 +65,13 @@ function Fora({ db, recarregar }: { db: SQLiteDatabase; recarregar: () => Promis
   return (
     <Tela>
       <Nota>Com uma conta, a escala fica igual em todos os celulares e guardada na nuvem. O app continua funcionando sem internet.</Nota>
-      <Opcoes<Modo> valor={modo} onChange={setModo} opcoes={[{ valor: 'criar', texto: 'Criar conta' }, { valor: 'entrar', texto: 'Já tenho conta' }, { valor: 'convite', texto: 'Recebi um convite' }]} />
-      <Cartao>
+      <Opcoes<Modo> valor={modo} onChange={setModo} opcoes={[{ valor: 'criar', texto: 'Criar conta' }, { valor: 'entrar', texto: 'Já tenho conta' }, { valor: 'convite', texto: 'Recebi um convite' }, { valor: 'motorista', texto: 'Sou motorista' }]} />
+      {modo === 'motorista' ? (
+        <Cartao>
+          <Nota erro>Os caminhões e viagens que estão neste celular serão apagados e ficam só as suas viagens. Se for precisar deles, guarde um backup antes, em Ajustes.</Nota>
+          <CodigoMotorista />
+        </Cartao>
+      ) : <Cartao>
         {modo === 'convite' ? <Campo rotulo="Código do convite" {...campo('codigo')} autoCapitalize="characters" autoCorrect={false} /> : null}
         {modo === 'criar' ? <Campo rotulo="Nome da transportadora" {...campo('empresa')} autoCapitalize="words" /> : null}
         {modo !== 'entrar' ? <Campo rotulo="Seu nome" {...campo('nome')} autoCapitalize="words" autoComplete="name" /> : null}
@@ -73,13 +79,13 @@ function Fora({ db, recarregar }: { db: SQLiteDatabase; recarregar: () => Promis
         <Campo rotulo={modo === 'entrar' ? 'Senha' : 'Senha (8 letras ou mais)'} {...campo('senha')} secureTextEntry autoCapitalize="none" autoComplete={modo === 'entrar' ? 'current-password' : 'new-password'} />
         {erro ? <Nota erro>{erro}</Nota> : null}
         <Botao texto={ocupado ? 'Aguarde...' : modo === 'criar' ? 'Criar conta' : 'Entrar'} inativo={falta || ocupado} onPress={() => enviar()} />
-      </Cartao>
+      </Cartao>}
       <Janela aberta={!!decidir} titulo="Este celular já tem dados" onFechar={() => setDecidir(null)}>
         <Nota>O que fazer com os caminhões e viagens que já estão aqui, agora que você entrou em {decidir?.empresa.nome}?</Nota>
         <Botao texto="Usar só os da conta" onPress={() => fazer(() => concluir(decidir!, 'descartar'))} />
         <Nota>Apaga o que está neste celular e baixa os dados da conta.</Nota>
         <Botao tipo="claro" texto="Juntar os dois" onPress={() => fazer(() => concluir(decidir!, 'juntar'))} />
-        <Nota>Manda também o que está aqui. Se o mesmo caminhão existir nos dois, ele aparece repetido.</Nota>
+        <Nota>Manda também os caminhões e viagens daqui. As regras e as escalas que valem são as da conta. Caminhão que existir nos dois aparece repetido.</Nota>
         <Botao tipo="claro" texto="Cancelar" onPress={() => setDecidir(null)} />
       </Janela>
     </Tela>
@@ -142,9 +148,9 @@ function Dentro({ db, conta, ultima, recarregar }: { db: SQLiteDatabase; conta: 
           <View key={p.id} style={s.linha}>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 17, fontWeight: '600', color: cor.tinta }}>{p.nome}</Text>
-              <Nota>{p.papel === 'dono' ? 'Dono' : 'Equipe'} · {p.email}</Nota>
+              <Nota>{p.papel === 'motorista' ? 'Motorista: só informa as viagens dele' : `${p.papel === 'dono' ? 'Dono' : 'Equipe: vê e muda tudo'} · ${p.email}`}</Nota>
             </View>
-            {dono && p.papel === 'membro' ? <BotaoIcone icone="close" corIcone={cor.perigo} rotulo={`Tirar ${p.nome}`} onPress={() => setTirar(p)} /> : null}
+            {dono && p.papel !== 'dono' ? <BotaoIcone icone="close" corIcone={cor.perigo} rotulo={`Tirar ${p.nome}`} onPress={() => setTirar(p)} /> : null}
           </View>
         ))}
         {dono && codigo ? (
@@ -153,15 +159,15 @@ function Dentro({ db, conta, ultima, recarregar }: { db: SQLiteDatabase; conta: 
             <Nota>Vale para uma pessoa, por 48 horas. No celular dela: Ajustes, Conta e celulares, Recebi um convite.</Nota>
             <Botao icone="share-variant" texto="Enviar código" onPress={() => mandar(`Código para entrar na escala da ${conta.empresa.nome}: ${codigo}\nNo app: Ajustes > Conta e celulares > Recebi um convite. Vale por 48 horas.`)} />
           </>
-        ) : dono ? <Botao tipo="claro" icone="account-plus" texto="Convidar alguém" inativo={ocupado} onPress={() => fazer(async () => setCodigo((await criarConvite(db)).codigo))} /> : null}
+        ) : dono ? <><Nota>Quem é da equipe vê e muda tudo, igual a você. Para dar acesso a um motorista, vá em Ajustes, Motoristas.</Nota><Botao tipo="claro" icone="account-plus" texto="Convidar alguém da equipe" inativo={ocupado} onPress={() => fazer(async () => setCodigo((await criarConvite(db)).codigo))} /></> : null}
       </Cartao>
 
-      {dono || conta.link ? <Titulo>Link para os motoristas</Titulo> : null}
+      {dono || conta.link ? <Titulo>Página de consulta</Titulo> : null}
       {dono || conta.link ? (
         <Cartao>
           {dono ? (
-            <Marcar texto="Deixar os motoristas consultarem" valor={!!conta.link} onChange={(v) => void fazer(async () => { await ligarLink(db, v); await recarregar(); })}
-              explica="Mostra nomes dos caminhões, escala e pontos a quem tiver o link. Motivos de ajuste e telefones não aparecem. Desligar mata o link antigo." />
+            <Marcar texto="Deixar consultar pela internet" valor={!!conta.link} onChange={(v) => void fazer(async () => { await ligarLink(db, v); await recarregar(); })}
+              explica="Desligado, só quem é da equipe vê. Ligado, quem tiver o link vê os nomes dos caminhões, a escala e os pontos. Motivos de ajuste e telefones não aparecem. Desligar mata o link antigo." />
           ) : null}
           {conta.link ? <Botao icone="share-variant" texto="Enviar link" onPress={() => mandar(`Escala e pontos da ${conta.empresa.nome}: ${conta.link}`)} /> : null}
         </Cartao>

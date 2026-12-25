@@ -1,3 +1,5 @@
+import type { Consulta } from './banco.ts';
+
 // O que cada tabela aceita vindo do celular. Coluna fora desta lista nunca chega ao banco.
 type Conferir = (v: unknown) => boolean;
 
@@ -30,7 +32,7 @@ export const TABELAS: Record<string, { id: Conferir; colunas: Record<string, Con
     id: ehId,
     colunas: {
       caminhao_id: ehId, motorista_id: idOuNada, data, destino: texto(200), obs: texto(1000),
-      valores: json(4000, objeto), detalhe: json(8000, Array.isArray), pontos: numero, manual: sim, criado_em: texto(40),
+      valores: json(4000, objeto), detalhe: json(8000, Array.isArray), pontos: numero, manual: sim, criado_em: texto(40), conferir: sim,
     },
   },
   ajustes: { id: ehId, colunas: { caminhao_id: ehId, data, pontos: comSinal, motivo: texto(300), criado_em: texto(40) } },
@@ -51,4 +53,29 @@ export function conferirLinha(tabela: string, l: unknown): string | null {
   if (!sim(linha.excluido)) return 'excluido inválido';
   for (const [c, ok] of Object.entries(t.colunas)) if (!ok(linha[c] ?? null)) return `${c} inválido`;
   return null;
+}
+
+/** Tudo de uma tabela vai num comando só: o banco fica longe da API e cada ida custa caro. Devolve o último "seq" usado. */
+export async function gravarLinhas(q: Consulta, t: string, empresa: string, linhas: Linha[], seq: number, teto: number): Promise<number> {
+  const cols = Object.keys(TABELAS[t].colunas);
+  const novas = new Map<string, Record<string, unknown>>();
+  for (const l of linhas) {
+    seq++;
+    // Vale a edição mais nova. Celular com relógio adiantado não ganha para sempre.
+    const em = Math.min(l.atualizado_em, teto);
+    const outra = novas.get(l.id);
+    if (outra && em <= (outra.atualizado_em as number)) continue;
+    // Emoji cortado ao meio não é JSON válido para o Postgres.
+    novas.set(l.id, { id: l.id, seq, atualizado_em: em, excluido: l.excluido,
+      ...Object.fromEntries(cols.map((c) => { const v = l[c] ?? null; return [c, typeof v === 'string' ? v.toWellFormed() : v]; })) });
+  }
+  if (novas.size)
+    await q(
+      `INSERT INTO ${t} AS x (empresa_id, id, seq, atualizado_em, excluido, ${cols.join(', ')})
+       SELECT $1::uuid, id, seq, atualizado_em, excluido, ${cols.join(', ')} FROM jsonb_populate_recordset(NULL::${t}, $2::text::jsonb)
+       ON CONFLICT (empresa_id, id) DO UPDATE SET seq = excluded.seq, atualizado_em = excluded.atualizado_em,
+         excluido = excluded.excluido, ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}
+       WHERE excluded.atualizado_em > x.atualizado_em`,
+      [empresa, JSON.stringify([...novas.values()])]);
+  return seq;
 }

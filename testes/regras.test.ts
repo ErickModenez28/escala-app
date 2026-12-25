@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { calcular, comCargas, daUnidade, MODELOS, regrasPadrao as semCargas, validar, type FatorNumero, type FatorLista } from '../src/lib/regras.ts';
 import { conciliar, horaDaPosicao, inicioPeriodo, montarPlacar, ordenar, sugestoes, estaParado, type Lancamento, type Parada } from '../src/lib/escala.ts';
 import { lerNumero, mostrar } from '../src/lib/numeros.ts';
-import { lerHora } from '../src/lib/datas.ts';
+import { dataCompleta, lerHora } from '../src/lib/datas.ts';
+import { montarRelatorio, relatorioHtml, relatorioTexto } from '../src/lib/relatorio.ts';
 
 const regrasPadrao = () => comCargas(semCargas(), [
   { id: 'c1', nome: 'Adubo', valor: 1 }, { id: 'c2', nome: 'Soja', valor: 1 },
   { id: 'velha', nome: 'Velha', valor: 1, arquivada: true }]);
 const cam = (id: number, nome: string, ativo = true) => ({ id: String(id), nome, motoristaId: null, proprio: false, ativo, parada: null as Parada | null });
 const lanc = (id: number, caminhaoId: number, data: string, pontos: number, extra: Partial<Lancamento> = {}): Lancamento => ({
-  id: String(id), caminhaoId: String(caminhaoId), data, pontos, motoristaId: null, destino: '', obs: '', valores: {}, detalhe: [], manual: false, criadoEm: `${data}T10:00:00`, ...extra });
+  id: String(id), caminhaoId: String(caminhaoId), data, pontos, motoristaId: null, destino: '', obs: '', valores: {}, detalhe: [], manual: false, conferir: false, criadoEm: `${data}T10:00:00`, ...extra });
 
 test('multiplica km x carga x peso', () => {
   const r = regrasPadrao();
@@ -118,4 +119,17 @@ test('números brasileiros', () => {
 test('horários digitados', () => {
   assert.deepEqual(['630', '0630', '6:30', '6', '06h30', '2460', 'x', '25'].map(lerHora),
     ['06:30', '06:30', '06:30', '06:00', '06:30', null, null, null]);
+});
+test('relatório da escala: mesma ordem em texto e PDF, sem pontos a não ser que peça', () => {
+  assert.equal(dataCompleta('2026-12-25'), 'Sexta, 25 de dezembro de 2026');
+  const zero = { viagens: 0, ultima: null };
+  const ordem = [cam(1, 'Volvo <b>'), cam(2, 'Scania'), cam(3, 'Baú')].map((c, n) => ({ ...zero, caminhao: { ...c, motoristaId: n ? null : 'm' }, pontos: 1234 + n })) as unknown as Parameters<typeof montarRelatorio>[0]['ordem'];
+  const base = { data: '2026-12-25', ordem, regras: { ...regrasPadrao(), primeiraHora: '06:00', intervaloMin: 30 }, motoristas: [{ id: 'm', nome: 'José & Cia' }],
+    vao: [{ caminhaoId: '2', recado: 'Uberaba' }, { caminhaoId: '1', hora: '09:15' }], parados: [{ caminhaoId: '3', para: true }] };
+  const r = montarRelatorio({ ...base, comPontos: false });
+  assert.equal(relatorioTexto(r), '*Escala de carregamento*\nSexta, 25 de dezembro de 2026\n\n1. 06:00 - Scania: Uberaba\n2. 09:15 - Volvo <b> (José & Cia)\n\nParados: Baú');
+  const html = relatorioHtml(r);
+  assert.ok(html.includes('Volvo &#60;b&#62;') && html.includes('José &#38; Cia') && !html.includes('pts') && !html.includes('Pontos'));
+  assert.ok(html.indexOf('Scania') < html.indexOf('Volvo'));
+  assert.match(relatorioHtml(montarRelatorio({ ...base, empresa: 'Pai Transportes', comPontos: true })), /Pai Transportes[\s\S]*1\.235 pts/);
 });

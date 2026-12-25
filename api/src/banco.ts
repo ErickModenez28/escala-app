@@ -105,6 +105,15 @@ const MIGRACOES: string[][] = [
     ...['motoristas', 'caminhoes', 'cargas', 'lancamentos', 'ajustes', 'escalas', 'config'].map(
       (t) => `CREATE INDEX ix_${t}_seq ON ${t}(empresa_id, seq)`),
   ],
+  // 2: acesso do motorista, que só informa as próprias viagens.
+  [
+    `ALTER TABLE usuarios DROP CONSTRAINT usuarios_papel_check`,
+    `ALTER TABLE usuarios ADD COLUMN motorista_id TEXT`,
+    `ALTER TABLE usuarios ADD CONSTRAINT usuarios_papel_check CHECK (papel IN ('dono', 'membro', 'motorista') AND (papel = 'motorista') = (motorista_id IS NOT NULL))`,
+    `ALTER TABLE convites ADD COLUMN motorista_id TEXT`,
+    `ALTER TABLE lancamentos ADD COLUMN conferir SMALLINT NOT NULL DEFAULT 0`,
+    `CREATE INDEX ix_lancamentos_motorista ON lancamentos(empresa_id, motorista_id, data)`,
+  ],
 ];
 
 async function migrar(b: Banco) {

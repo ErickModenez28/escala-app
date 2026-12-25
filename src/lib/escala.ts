@@ -18,6 +18,8 @@ export type Lancamento = {
   pontos: number; criadoEm: string;
   /** O dono escreveu os pontos desta viagem; recalcular não mexe nela. */
   manual: boolean;
+  /** Veio do celular do motorista e o dono ainda não olhou. */
+  conferir: boolean;
 };
 /** para: true = parado, false = vai mesmo estando de férias, ausente = segue o cadastro. */
 export type ItemEscala = { caminhaoId: string; hora?: string; para?: boolean; recado?: string };

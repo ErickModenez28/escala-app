@@ -44,7 +44,7 @@ async function novaConta(empresa = 'Transportes Teste') {
 const caminhao = (id: string, nome: string, quando: number, extra = {}) =>
   ({ id, nome, motorista_id: null, proprio: 0, ativo: 1, parado_de: null, parado_ate: null, parado_motivo: '', atualizado_em: quando, excluido: 0, ...extra });
 const viagem = (id: string, caminhao_id: string, pontos: number, data: string, quando: number) =>
-  ({ id, caminhao_id, motorista_id: null, data, destino: 'Uberaba', obs: '', valores: '{}', detalhe: '[]', pontos, manual: 0, criado_em: `${data}T10:00:00Z`, atualizado_em: quando, excluido: 0 });
+  ({ id, caminhao_id, motorista_id: null, data, destino: 'Uberaba', obs: '', valores: '{}', detalhe: '[]', pontos, manual: 0, conferir: 0, criado_em: `${data}T10:00:00Z`, atualizado_em: quando, excluido: 0 });
 const sinc = (token: string, desde: number, mudancas: object = {}) => chamar('POST', '/sincronizar', { desde, mudancas }, token);
 
 test('cadastro, entrada, saída', async () => {
@@ -187,6 +187,122 @@ test('os valores voltam idênticos, e repetido no mesmo envio fica o mais novo',
   assert.deepEqual(r.caminhoes, [caminhao('c1', 'Novo', 9)]);
   // Emoji cortado ao meio pelo limite de letras do celular.
   assert.equal((await sinc(c.token, 0, { caminhoes: [caminhao('c2', 'Volvo \ud83d', 1)] })).status, 200);
+});
+
+const pessoa = (id: string, nome: string, extra = {}) => ({ id, nome, telefone: '34999990000', ativo: 1, atualizado_em: 1, excluido: 0, ...extra });
+const REGRAS = { versao: 1, combinar: 'multiplicar', casas: 0, periodo: 'tudo', criterio: 'pontos', primeiraHora: '06:00', intervaloMin: 30, fatores: [
+  { id: 'km', nome: 'Distância', ativo: true, tipo: 'numero', unidade: 'km', modo: 'proporcional', peso: 7, faixas: [], seguirDestino: true },
+  { id: 'carga', nome: 'Carga', ativo: true, tipo: 'lista', opcoes: [] }] };
+const HOJE = new Date().toISOString().slice(0, 10);
+/** Empresa com dois motoristas, cada um com o seu caminhão, e os dois já com acesso. */
+async function comMotoristas() {
+  const dono = await novaConta('Pai Transportes');
+  const r = await sinc(dono.token, 0, {
+    motoristas: [pessoa('m1', 'José'), pessoa('m2', 'Pedro')],
+    caminhoes: [caminhao('c1', 'Volvo', 1, { motorista_id: 'm1' }), caminhao('c2', 'Scania', 1, { motorista_id: 'm2' })],
+    cargas: [{ id: 'k1', nome: 'Milho', valor: 3, ativo: 1, atualizado_em: 1, excluido: 0 }],
+    config: [{ id: 'regras', valor: JSON.stringify(REGRAS), atualizado_em: 1, excluido: 0 }],
+    escalas: [{ id: HOJE, itens: '[{"caminhaoId":"c1"},{"caminhaoId":"c2"}]', atualizado_em: 1, excluido: 0 }],
+    lancamentos: [{ ...viagem('doPedro', 'c2', 50, HOJE, 1), motorista_id: 'm2', destino: 'Segredo do Pedro' }],
+    ajustes: [{ id: 'a1', caminhao_id: 'c1', data: HOJE, pontos: 5, motivo: 'Motivo reservado', criado_em: '', atualizado_em: 1, excluido: 0 }],
+  });
+  assert.equal(r.status, 200, r.texto);
+  const acesso = async (motoristaId: string) => {
+    const c = await chamar('POST', '/convites', { motoristaId }, dono.token);
+    assert.equal(c.status, 200, c.texto);
+    const e = await chamar('POST', '/motorista/entrar', { codigo: c.corpo.codigo });
+    assert.equal(e.status, 201, e.texto);
+    return { ...e.corpo, codigo: c.corpo.codigo } as { token: string; codigo: string; usuario: any; link: null };
+  };
+  return { dono, acesso, jose: await acesso('m1'), pedro: await acesso('m2') };
+}
+const minha = (id: string, extra = {}) => ({ ...viagem(id, 'c1', 0, HOJE, 10), motorista_id: 'm1', valores: '{"km":10,"carga":"k1"}', conferir: 1, ...extra });
+
+test('motorista só enxerga o que é dele', async () => {
+  const { jose, dono } = await comMotoristas();
+  assert.equal(jose.usuario.papel, 'motorista');
+  const r = await sinc(jose.token, 0);
+  assert.equal(r.corpo.tudo, true);
+  assert.deepEqual(Object.keys(r.corpo.mudancas).sort(), ['caminhoes', 'cargas', 'config', 'lancamentos', 'motoristas']);
+  assert.deepEqual(r.corpo.mudancas.caminhoes.map((c: any) => c.nome), ['Volvo']);
+  assert.deepEqual(r.corpo.mudancas.motoristas.map((c: any) => c.nome), ['José']);
+  for (const t of ['Pedro', 'Scania', 'Segredo', 'reservado']) assert.ok(!r.texto.includes(t), t);
+  // Nem quanto vale cada coisa.
+  assert.equal(r.corpo.mudancas.cargas[0].valor, 0);
+  assert.equal(JSON.parse(r.corpo.mudancas.config[0].valor).fatores[0].peso, 0);
+  // Link, convite, equipe e afins são do dono.
+  await chamar('POST', '/link', { ligado: true }, dono.token);
+  assert.equal((await chamar('GET', '/eu', undefined, jose.token)).corpo.link, null);
+  for (const [m, url, corpo] of [['GET', '/equipe'], ['POST', '/convites', {}], ['POST', '/link', { ligado: false }], ['DELETE', `/equipe/${jose.usuario.id}`]] as const)
+    assert.equal((await chamar(m, url, corpo, jose.token)).status, 403, url);
+  // Sem novidade, resposta vazia.
+  assert.equal((await sinc(jose.token, r.corpo.ate)).corpo.tudo, false);
+});
+
+test('motorista informa, a API faz a conta, e o dono vê e muda', async () => {
+  const { jose, dono } = await comMotoristas();
+  const r = await sinc(jose.token, 0, { lancamentos: [minha('v1', { pontos: 9999, manual: 1, conferir: 0 })] });
+  assert.equal(r.status, 200, r.texto);
+  assert.deepEqual(r.corpo.recusadas, []);
+  assert.equal(r.corpo.mudancas.lancamentos[0].pontos, 0);
+  const doDono = async () => (await sinc(dono.token, 0)).corpo.mudancas.lancamentos.find((l: any) => l.id === 'v1');
+  const v = await doDono();
+  // 10 km x 7 x 3, e não o que o celular mandou.
+  assert.deepEqual([v.pontos, v.manual, v.conferir, v.motorista_id], [210, 0, 1, 'm1']);
+  // Enquanto não foi conferida, ele corrige.
+  await sinc(jose.token, 0, { lancamentos: [minha('v1', { atualizado_em: 20, valores: '{"km":20,"carga":"k1"}' })] });
+  assert.equal((await doDono()).pontos, 420);
+  // O dono muda e confere: agora vale o dele, e o motorista não mexe mais.
+  await sinc(dono.token, 0, { lancamentos: [{ ...(await doDono()), pontos: 100, manual: 1, conferir: 0, atualizado_em: 30 }] });
+  const tarde = await sinc(jose.token, 0, { lancamentos: [minha('v1', { atualizado_em: 40, excluido: 1 })] });
+  assert.deepEqual(tarde.corpo.recusadas, [{ id: 'v1', motivo: 'conferida' }]);
+  assert.equal(tarde.corpo.mudancas.lancamentos.length, 1);
+  assert.deepEqual([(await doDono()).pontos, (await doDono()).excluido], [100, 0]);
+  // Apagada pelo dono não volta.
+  await sinc(jose.token, 0, { lancamentos: [minha('v2')] });
+  await sinc(dono.token, 0, { lancamentos: [minha('v2', { atualizado_em: 50, excluido: 1 })] });
+  assert.equal((await sinc(jose.token, 0, { lancamentos: [minha('v2', { atualizado_em: 60 })] })).corpo.recusadas[0].motivo, 'apagada');
+});
+
+test('motorista não grava em nome dos outros', async () => {
+  const { jose, dono } = await comMotoristas();
+  const r = await sinc(jose.token, 0, {
+    lancamentos: [minha('x1', { caminhao_id: 'c2' }), minha('doPedro', { destino: 'invadido' })],
+    caminhoes: [caminhao('c2', 'Tomado', 99, { motorista_id: 'm1' })], motoristas: [pessoa('m2', 'Outro', { atualizado_em: 99 })],
+    cargas: [{ id: 'k1', nome: 'Milho', valor: 900, ativo: 1, atualizado_em: 99, excluido: 0 }],
+    config: [{ id: 'regras', valor: JSON.stringify({ ...REGRAS, casas: 2 }), atualizado_em: 99, excluido: 0 }],
+    escalas: [{ id: HOJE, itens: '[]', atualizado_em: 99, excluido: 0 }],
+    ajustes: [{ id: 'a9', caminhao_id: 'c1', data: HOJE, pontos: -500, motivo: '', criado_em: '', atualizado_em: 99, excluido: 0 }],
+  });
+  assert.deepEqual(r.corpo.recusadas, [{ id: 'x1', motivo: 'caminhao' }, { id: 'doPedro', motivo: 'conferida' }]);
+  const d = (await sinc(dono.token, 0)).corpo.mudancas;
+  assert.deepEqual(d.caminhoes.map((c: any) => c.nome).sort(), ['Scania', 'Volvo']);
+  assert.deepEqual([d.cargas[0].valor, d.ajustes.length, d.lancamentos.length, d.lancamentos[0].destino], [3, 1, 1, 'Segredo do Pedro']);
+  assert.ok(d.escalas[0].itens.includes('c2') && JSON.parse(d.config[0].valor).casas === 0);
+  // Passou para o nome dele, mas em nome de outro motorista: entra como dele mesmo.
+  await sinc(jose.token, 0, { lancamentos: [minha('v9', { motorista_id: 'm2' })] });
+  assert.equal((await sinc(dono.token, 0)).corpo.mudancas.lancamentos.find((l: any) => l.id === 'v9').motorista_id, 'm1');
+});
+
+test('código do motorista: um uso, não vira acesso de equipe, e código novo derruba o celular velho', async () => {
+  const { jose, dono, acesso } = await comMotoristas();
+  assert.equal((await chamar('POST', '/motorista/entrar', { codigo: jose.codigo })).status, 404);
+  const c = (await chamar('POST', '/convites', { motoristaId: 'm1' }, dono.token)).corpo.codigo;
+  assert.equal((await chamar('POST', '/convites/usar', { codigo: c, nome: 'Esperto', email: 'esperto@x.com', senha: 'senha-de-teste' })).status, 404);
+  const equipe = (await chamar('POST', '/convites', {}, dono.token)).corpo.codigo;
+  assert.equal((await chamar('POST', '/motorista/entrar', { codigo: equipe })).status, 404);
+  const novo = await acesso('m1');
+  assert.equal((await sinc(jose.token, 0)).status, 401);
+  assert.equal((await sinc(novo.token, 0)).status, 200);
+  assert.equal((await chamar('POST', '/entrar', { email: `${novo.usuario.id}@motorista.invalid`, senha: 'sem-senha' })).status, 401);
+  assert.equal((await chamar('POST', '/convites', { motoristaId: 'nao-existe' }, dono.token)).status, 404);
+  // Motorista desativado no cadastro para na hora; tirado da equipe, também.
+  await sinc(dono.token, 0, { motoristas: [pessoa('m1', 'José', { ativo: 0, atualizado_em: 9 })] });
+  assert.equal((await sinc(novo.token, 0)).status, 403);
+  const { equipe: gente } = (await chamar('GET', '/equipe', undefined, dono.token)).corpo;
+  const pedro = gente.find((p: any) => p.motorista_id === 'm2');
+  assert.equal((await chamar('DELETE', `/equipe/${pedro.id}`, undefined, dono.token)).status, 200);
+  assert.equal((await chamar('POST', '/conta/apagar', { senha: 'senha-de-teste' }, dono.token)).status, 200);
 });
 
 test('histórico grande chega completo em páginas', async () => {

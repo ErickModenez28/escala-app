@@ -61,6 +61,7 @@ export default function Historico() {
               {porPontos ? <Text style={[s.forte, { color: cor.verde }]}>{mostrar(v.pontos)}</Text> : null}
             </View>
             {v.destino ? <Text style={{ fontSize: 17, color: cor.tinta }}>{v.destino}</Text> : null}
+            {v.conferir ? <Text style={{ fontSize: 15, fontWeight: '700', color: '#8A5A00' }}>Informada pelo motorista, falta conferir</Text> : null}
             {v.manual ? <Nota>Pontos escritos à mão</Nota>
               : v.detalhe.length ? <Nota>{v.detalhe.map((d) => `${d.fator}: ${d.entrada} (${mostrar(d.valor)})`).join(' · ')}</Nota> : null}
             <Nota>{[motoristas.find((m) => m.id === v.motoristaId)?.nome, v.obs].filter(Boolean).join(' · ') || 'Sem motorista'}</Nota>

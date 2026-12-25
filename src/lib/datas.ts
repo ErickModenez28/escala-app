@@ -43,3 +43,10 @@ export function lerHora(texto: string): string | null {
   if (h > 23 || min > 59) return null;
   return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
 }
+
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+/** Para o que vai ser lido depois, quando "amanhã" já não quer dizer nada: "Sexta, 25 de dezembro de 2026". */
+export function dataCompleta(iso: string): string {
+  const d = deISO(iso), dia = DIAS[d.getDay()];
+  return `${dia[0].toUpperCase()}${dia.slice(1)}, ${d.getDate()} de ${MESES[d.getMonth()]} de ${d.getFullYear()}`;
+}
